@@ -1,0 +1,409 @@
+// Top-down debug view of a generated city. Not part of the final game: it's here
+// so the generator can be checked and tuned before anyone drives in the cities.
+
+import { SPECTRUM } from '../core/palette.js'
+import { DIRECTIONS } from '../city/streetGrid.js'
+import { lightState } from '../city/trafficLights.js'
+import { rowName, columnName, junctionName } from '../city/generator.js'
+import { seedToCode } from '../city/seedStore.js'
+
+const FONT = '12px "Courier New", monospace'
+const SMALL_FONT = '11px "Courier New", monospace'
+
+const LIGHT_COLOURS = {
+  green: SPECTRUM.brightGreen,
+  amber: SPECTRUM.brightYellow,
+  red: SPECTRUM.brightRed
+}
+
+const MARGIN = { left: 80, top: 80, right: 40, bottom: 140 }
+
+export class CityDebugView {
+  constructor(canvas) {
+    this.canvas = canvas
+    this.ctx = canvas.getContext('2d')
+    this.city = null
+    this.generationMs = 0
+    this.showLabels = true
+    this.mouse = null
+
+    window.addEventListener('resize', () => this.resize())
+    canvas.addEventListener('mousemove', (event) => {
+      const rect = canvas.getBoundingClientRect()
+      this.mouse = { x: event.clientX - rect.left, y: event.clientY - rect.top }
+    })
+    canvas.addEventListener('mouseleave', () => (this.mouse = null))
+    this.resize()
+  }
+
+  resize() {
+    const ratio = window.devicePixelRatio || 1
+    this.width = window.innerWidth
+    this.height = window.innerHeight
+    this.canvas.width = Math.floor(this.width * ratio)
+    this.canvas.height = Math.floor(this.height * ratio)
+    this.canvas.style.width = `${this.width}px`
+    this.canvas.style.height = `${this.height}px`
+    this.ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+  }
+
+  setCity(city, generationMs) {
+    this.city = city
+    this.generationMs = generationMs
+  }
+
+  toggleLabels() {
+    this.showLabels = !this.showLabels
+  }
+
+  #layout() {
+    const { width: w, height: h } = this.city
+    const availableW = this.width - MARGIN.left - MARGIN.right
+    const availableH = this.height - MARGIN.top - MARGIN.bottom
+    // Leave room for the entrance stubs that poke out past the city edge
+    const cell = Math.max(10, Math.min(availableW / (w - 1 + 1.8), availableH / (h - 1 + 1.8)))
+    const ox = MARGIN.left + (availableW - cell * (w - 1)) / 2
+    const oy = MARGIN.top + (availableH - cell * (h - 1)) / 2
+    return { cell, ox, oy, road: Math.max(4, cell * 0.28) }
+  }
+
+  render(time, { confirmingNew }) {
+    const { ctx } = this
+    ctx.fillStyle = SPECTRUM.black
+    ctx.fillRect(0, 0, this.width, this.height)
+    if (!this.city) return
+
+    const layout = this.#layout()
+    const at = (x, y) => ({ px: layout.ox + x * layout.cell, py: layout.oy + y * layout.cell })
+
+    this.#drawTitle()
+    if (this.showLabels) this.#drawLabels(layout, at)
+    this.#drawEntries(layout, at)
+    this.#drawRoads(layout, at)
+    this.#drawHideouts(layout, at)
+    this.#drawCentre(layout, at)
+    this.#drawDeadEnds(layout, at)
+    this.#drawGarages(layout, at)
+    this.#drawLights(layout, at, time)
+    const hovered = this.#drawHover(layout, at)
+    this.#drawPanel(hovered)
+    if (confirmingNew) this.#drawConfirm()
+  }
+
+  #drawTitle() {
+    const { ctx } = this
+    ctx.font = 'bold 14px "Courier New", monospace'
+    ctx.fillStyle = SPECTRUM.brightYellow
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'top'
+    ctx.fillText('SPIRITUS TURBINIS', 16, 14)
+    ctx.font = SMALL_FONT
+    ctx.fillStyle = SPECTRUM.cyan
+    ctx.fillText('CITY GENERATOR - DEBUG VIEW', 190, 16)
+  }
+
+  #drawLabels(layout, at) {
+    const { ctx, city } = this
+    ctx.font = SMALL_FONT
+    ctx.fillStyle = SPECTRUM.white
+    ctx.textBaseline = 'middle'
+
+    ctx.textAlign = 'right'
+    for (let y = 0; y < city.height; y++) {
+      const { px, py } = at(0, y)
+      ctx.fillText(rowName(y), px - layout.cell * 0.85 - 8, py)
+    }
+
+    ctx.textAlign = 'center'
+    for (let x = 0; x < city.width; x++) {
+      const { px, py } = at(x, 0)
+      ctx.fillText(columnName(x), px, py - layout.cell * 0.85 - 10)
+    }
+  }
+
+  #drawRoads(layout, at) {
+    const { ctx, city } = this
+    const { grid } = city
+
+    ctx.lineCap = 'butt'
+    for (const edge of grid.edges) {
+      if (!edge.present) continue
+      const a = grid.nodeXY(edge.a)
+      const b = grid.nodeXY(edge.b)
+      const p = at(a.x, a.y)
+      const q = at(b.x, b.y)
+
+      ctx.strokeStyle = edge.oneWay ? SPECTRUM.cyan : SPECTRUM.white
+      ctx.lineWidth = layout.road
+      ctx.beginPath()
+      ctx.moveTo(p.px, p.py)
+      ctx.lineTo(q.px, q.py)
+      ctx.stroke()
+    }
+
+    // Square junction pads so road ends meet cleanly
+    ctx.fillStyle = SPECTRUM.white
+    for (const id of grid.activeNodes()) {
+      const { x, y } = grid.nodeXY(id)
+      const { px, py } = at(x, y)
+      ctx.fillRect(px - layout.road / 2, py - layout.road / 2, layout.road, layout.road)
+    }
+
+    // One-way arrows
+    for (const edge of grid.edges) {
+      if (!edge.present || !edge.oneWay) continue
+      const a = grid.nodeXY(edge.a)
+      const b = grid.nodeXY(edge.b)
+      const p = at(a.x, a.y)
+      const q = at(b.x, b.y)
+      const angle =
+        edge.axis === 'h' ? (edge.oneWay === 1 ? 0 : Math.PI) : edge.oneWay === 1 ? Math.PI / 2 : -Math.PI / 2
+      drawChevron(ctx, (p.px + q.px) / 2, (p.py + q.py) / 2, angle, layout.road * 0.6, SPECTRUM.black)
+    }
+  }
+
+  #drawEntries(layout, at) {
+    const { ctx, city } = this
+    for (const entry of city.entries) {
+      const { x, y } = city.grid.nodeXY(entry.node)
+      const d = DIRECTIONS[entry.dir]
+      const p = at(x, y)
+      const length = layout.cell * 0.75
+      const ex = p.px + d.dx * length
+      const ey = p.py + d.dy * length
+
+      ctx.strokeStyle = SPECTRUM.white
+      ctx.lineWidth = layout.road
+      ctx.beginPath()
+      ctx.moveTo(p.px, p.py)
+      ctx.lineTo(ex, ey)
+      ctx.stroke()
+
+      const angle = Math.atan2(d.dy, d.dx)
+      drawChevron(ctx, ex - d.dx * layout.road * 0.4, ey - d.dy * layout.road * 0.4, angle, layout.road * 0.7, SPECTRUM.green)
+      drawChevron(ctx, ex - d.dx * layout.road * 1.2, ey - d.dy * layout.road * 1.2, angle + Math.PI, layout.road * 0.7, SPECTRUM.green)
+    }
+  }
+
+  #drawCentre(layout, at) {
+    const { ctx, city } = this
+    const { x, y } = city.grid.nodeXY(city.centre)
+    const { px, py } = at(x, y)
+    ctx.strokeStyle = SPECTRUM.brightRed
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.arc(px, py, layout.road * 1.6, 0, Math.PI * 2)
+    ctx.stroke()
+  }
+
+  #drawHideouts(layout, at) {
+    const { ctx, city } = this
+    const size = layout.road * 2.2
+    for (const hideout of city.hideouts) {
+      const { x, y } = city.grid.nodeXY(hideout.node)
+      const { px, py } = at(x, y)
+      ctx.fillStyle = SPECTRUM.blue
+      ctx.fillRect(px - size / 2, py - size / 2, size, size)
+      ctx.strokeStyle = SPECTRUM.brightBlue
+      ctx.lineWidth = 2
+      ctx.strokeRect(px - size / 2, py - size / 2, size, size)
+    }
+  }
+
+  #drawDeadEnds(layout, at) {
+    const { ctx, city } = this
+    ctx.fillStyle = SPECTRUM.red
+    for (const id of city.deadEnds) {
+      const { x, y } = city.grid.nodeXY(id)
+      const { px, py } = at(x, y)
+      ctx.beginPath()
+      ctx.arc(px, py, layout.road * 0.38, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+
+  #drawGarages(layout, at) {
+    const { ctx, city } = this
+    const { grid } = city
+    const w = Math.max(5, layout.road * 0.7)
+    const h = Math.max(8, layout.road * 1.1)
+
+    for (const garage of city.garages) {
+      const edge = grid.edges[garage.edge]
+      const a = grid.nodeXY(edge.a)
+      const b = grid.nodeXY(edge.b)
+      const p = at((a.x + b.x) / 2, (a.y + b.y) / 2)
+      const side = DIRECTIONS[garage.side]
+      const offset = layout.road * 0.5 + h * 0.75
+      const cx = p.px + side.dx * offset
+      const cy = p.py + side.dy * offset
+
+      // A little petrol pump, as on the original's map
+      ctx.fillStyle = SPECTRUM.brightYellow
+      ctx.fillRect(cx - w / 2, cy - h / 2, w, h)
+      ctx.fillStyle = SPECTRUM.black
+      ctx.fillRect(cx - w / 2 + w * 0.2, cy - h / 2 + h * 0.15, w * 0.6, h * 0.3)
+      ctx.fillStyle = SPECTRUM.brightYellow
+      ctx.fillRect(cx + w / 2, cy - h * 0.25, Math.max(2, w * 0.25), h * 0.5)
+    }
+  }
+
+  #drawLights(layout, at, time) {
+    const { ctx, city } = this
+    const reach = layout.road * 0.95
+    const radius = Math.max(2, layout.road * 0.22)
+
+    for (const light of city.lights) {
+      const state = lightState(light, time)
+      const { x, y } = city.grid.nodeXY(light.node)
+      const { px, py } = at(x, y)
+      // Four dots per junction, like the original map
+      const dots = [
+        [0, -reach, state.ns],
+        [0, reach, state.ns],
+        [-reach, 0, state.ew],
+        [reach, 0, state.ew]
+      ]
+      for (const [dx, dy, colour] of dots) {
+        ctx.fillStyle = LIGHT_COLOURS[colour]
+        ctx.beginPath()
+        ctx.arc(px + dx, py + dy, radius, 0, Math.PI * 2)
+        ctx.fill()
+      }
+    }
+  }
+
+  #drawHover(layout, at) {
+    if (!this.mouse) return null
+    const { ctx, city } = this
+    const x = Math.round((this.mouse.x - layout.ox) / layout.cell)
+    const y = Math.round((this.mouse.y - layout.oy) / layout.cell)
+    if (x < 0 || y < 0 || x >= city.width || y >= city.height) return null
+
+    const id = city.grid.nodeId(x, y)
+    if (!city.grid.isActive(id)) return null
+
+    const { px, py } = at(x, y)
+    ctx.strokeStyle = SPECTRUM.brightMagenta
+    ctx.lineWidth = 2
+    ctx.strokeRect(px - layout.road * 1.4, py - layout.road * 1.4, layout.road * 2.8, layout.road * 2.8)
+    return id
+  }
+
+  #drawPanel(hoveredId) {
+    const { ctx, city } = this
+    const { grid } = city
+    const top = this.height - MARGIN.bottom + 28
+    const line = 20
+
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'top'
+    ctx.font = FONT
+
+    ctx.fillStyle = SPECTRUM.brightYellow
+    const attempts = city.attempts === 1 ? '1 attempt' : `${city.attempts} attempts`
+    ctx.fillText(
+      `CITY ${city.index + 1} OF 4: ${city.name.toUpperCase()}    SEED ${seedToCode(city.seed)}    ` +
+        `${city.width}x${city.height} GRID    GENERATED IN ${this.generationMs.toFixed(1)}MS (${attempts})`,
+      16,
+      top
+    )
+
+    const oneWayStreets = city.streets.filter((street) => street.oneWay).length
+    const roads = grid.edges.filter((edge) => edge.present).length
+    ctx.fillStyle = SPECTRUM.white
+    ctx.fillText(
+      `JUNCTIONS ${grid.activeNodes().length}   ROAD SEGMENTS ${roads}   ONE-WAY STREETS ${oneWayStreets}   ` +
+        `DEAD ENDS ${city.deadEnds.length}   LIGHTS ${city.lights.length}   GARAGES ${city.garages.length}`,
+      16,
+      top + line
+    )
+
+    if (hoveredId !== null) {
+      ctx.fillStyle = SPECTRUM.brightMagenta
+      ctx.fillText(describeJunction(city, hoveredId), 16, top + line * 2)
+    } else {
+      this.#drawLegend(16, top + line * 2)
+    }
+
+    ctx.fillStyle = SPECTRUM.cyan
+    ctx.fillText('1-4 CITY    R REROLL THIS CITY    N NEW CITIES    L STREET LABELS', 16, top + line * 3)
+  }
+
+  #drawLegend(x, y) {
+    const { ctx } = this
+    const items = [
+      [SPECTRUM.cyan, 'ONE-WAY'],
+      [SPECTRUM.red, 'DEAD END'],
+      [SPECTRUM.brightRed, 'MEETING POINT'],
+      [SPECTRUM.brightBlue, 'HIDEOUT'],
+      [SPECTRUM.brightYellow, 'GARAGE'],
+      [SPECTRUM.green, 'CITY ENTRANCE'],
+      [SPECTRUM.brightGreen, 'LIGHTS']
+    ]
+    let cursor = x
+    for (const [colour, label] of items) {
+      ctx.fillStyle = colour
+      ctx.fillRect(cursor, y + 2, 10, 10)
+      ctx.fillStyle = SPECTRUM.white
+      ctx.fillText(label, cursor + 15, y)
+      cursor += 15 + ctx.measureText(label).width + 22
+    }
+  }
+
+  #drawConfirm() {
+    const { ctx } = this
+    const w = 520
+    const h = 110
+    const x = (this.width - w) / 2
+    const y = (this.height - h) / 2
+
+    ctx.fillStyle = SPECTRUM.black
+    ctx.fillRect(x, y, w, h)
+    ctx.strokeStyle = SPECTRUM.brightRed
+    ctx.lineWidth = 3
+    ctx.strokeRect(x, y, w, h)
+
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'top'
+    ctx.font = 'bold 14px "Courier New", monospace'
+    ctx.fillStyle = SPECTRUM.brightYellow
+    ctx.fillText('GENERATE FOUR NEW CITIES?', this.width / 2, y + 20)
+    ctx.font = FONT
+    ctx.fillStyle = SPECTRUM.white
+    ctx.fillText('THE CURRENT FOUR WILL BE LOST.', this.width / 2, y + 46)
+    ctx.fillStyle = SPECTRUM.brightCyan
+    ctx.fillText('Y - YES      N - NO', this.width / 2, y + 74)
+  }
+}
+
+function describeJunction(city, id) {
+  const { grid } = city
+  const tags = []
+  if (id === city.centre) tags.push('MEETING POINT')
+  if (city.deadEnds.includes(id)) tags.push('DEAD END')
+  if (city.hideouts.some((hideout) => hideout.node === id)) tags.push('HIDEOUT')
+  if (city.lights.some((light) => light.node === id)) tags.push('LIGHTS')
+  const entry = city.entries.find((e) => e.node === id)
+  if (entry) tags.push(`CITY ENTRANCE (${entry.dir})`)
+
+  const exits = grid.exits(id).length
+  const roads = grid.degree(id)
+  const extra = tags.length ? `   ${tags.join(', ')}` : ''
+  return `JUNCTION ${junctionName(grid, id)}   ROADS ${roads}   LEGAL EXITS ${exits}${extra}`
+}
+
+function drawChevron(ctx, x, y, angle, size, colour) {
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.rotate(angle)
+  ctx.fillStyle = colour
+  ctx.beginPath()
+  ctx.moveTo(size * 0.6, 0)
+  ctx.lineTo(-size * 0.4, -size * 0.55)
+  ctx.lineTo(-size * 0.1, 0)
+  ctx.lineTo(-size * 0.4, size * 0.55)
+  ctx.closePath()
+  ctx.fill()
+  ctx.restore()
+}
