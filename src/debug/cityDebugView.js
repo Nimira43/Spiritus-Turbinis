@@ -6,6 +6,8 @@ import { DIRECTIONS } from '../city/streetGrid.js'
 import { lightState } from '../city/trafficLights.js'
 import { rowName, columnName, junctionName } from '../city/generator.js'
 import { seedToCode } from '../city/seedStore.js'
+import { CELL } from '../city/geometry.js'
+import { CAR_LENGTH, CAR_WIDTH } from '../traffic/traffic.js'
 
 const FONT = '12px "Courier New", monospace'
 const SMALL_FONT = '11px "Courier New", monospace'
@@ -16,7 +18,7 @@ const LIGHT_COLOURS = {
   red: SPECTRUM.brightRed
 }
 
-const MARGIN = { left: 80, top: 80, right: 40, bottom: 140 }
+const MARGIN = { left: 80, top: 80, right: 40, bottom: 180 }
 
 export class CityDebugView {
   constructor(canvas) {
@@ -26,6 +28,8 @@ export class CityDebugView {
     this.generationMs = 0
     this.showLabels = true
     this.mouse = null
+    this.traffic = null
+    this.selectedId = null
 
     window.addEventListener('resize', () => this.resize())
     canvas.addEventListener('mousemove', (event) => {
@@ -33,6 +37,10 @@ export class CityDebugView {
       this.mouse = { x: event.clientX - rect.left, y: event.clientY - rect.top }
     })
     canvas.addEventListener('mouseleave', () => (this.mouse = null))
+    canvas.addEventListener('click', (event) => {
+      const rect = canvas.getBoundingClientRect()
+      this.#selectCarAt(event.clientX - rect.left, event.clientY - rect.top)
+    })
     this.resize()
   }
 
@@ -50,6 +58,32 @@ export class CityDebugView {
   setCity(city, generationMs) {
     this.city = city
     this.generationMs = generationMs
+    this.selectedId = null
+  }
+
+  setTraffic(traffic) {
+    this.traffic = traffic
+  }
+
+  #toScreen(layout, point) {
+    const scale = layout.cell / CELL
+    return { px: layout.ox + point.x * scale, py: layout.oy + point.y * scale }
+  }
+
+  #selectCarAt(mx, my) {
+    if (!this.traffic || !this.city) return
+    const layout = this.#layout()
+    let best = null
+    let bestDistance = 14
+    for (const car of this.traffic.cars) {
+      const { px, py } = this.#toScreen(layout, this.traffic.pose(car))
+      const distance = Math.hypot(px - mx, py - my)
+      if (distance < bestDistance) {
+        bestDistance = distance
+        best = car
+      }
+    }
+    this.selectedId = best ? best.id : null
   }
 
   toggleLabels() {
@@ -67,7 +101,7 @@ export class CityDebugView {
     return { cell, ox, oy, road: Math.max(4, cell * 0.28) }
   }
 
-  render(time, { confirmingNew }) {
+  render(time, { confirmingNew, paused, fast }) {
     const { ctx } = this
     ctx.fillStyle = SPECTRUM.black
     ctx.fillRect(0, 0, this.width, this.height)
@@ -85,8 +119,9 @@ export class CityDebugView {
     this.#drawDeadEnds(layout, at)
     this.#drawGarages(layout, at)
     this.#drawLights(layout, at, time)
+    this.#drawTraffic(layout)
     const hovered = this.#drawHover(layout, at)
-    this.#drawPanel(hovered)
+    this.#drawPanel(hovered, { paused, fast })
     if (confirmingNew) this.#drawConfirm()
   }
 
@@ -250,19 +285,21 @@ export class CityDebugView {
 
   #drawLights(layout, at, time) {
     const { ctx, city } = this
-    const reach = layout.road * 0.95
-    const radius = Math.max(2, layout.road * 0.22)
+    const reach = layout.road * 0.78
+    const radius = Math.max(2, layout.road * 0.2)
 
     for (const light of city.lights) {
       const state = lightState(light, time)
       const { x, y } = city.grid.nodeXY(light.node)
       const { px, py } = at(x, y)
-      // Four dots per junction, like the original map
+      // Four dots per junction, like the original map. Each sits on the corner a driver
+      // sees on their near side as they arrive: south-west/north-east for north–south
+      // traffic, north-west/south-east for east–west traffic.
       const dots = [
-        [0, -reach, state.ns],
-        [0, reach, state.ns],
-        [-reach, 0, state.ew],
-        [reach, 0, state.ew]
+        [-reach, reach, state.ns],
+        [reach, -reach, state.ns],
+        [-reach, -reach, state.ew],
+        [reach, reach, state.ew]
       ]
       for (const [dx, dy, colour] of dots) {
         ctx.fillStyle = LIGHT_COLOURS[colour]
@@ -270,6 +307,34 @@ export class CityDebugView {
         ctx.arc(px + dx, py + dy, radius, 0, Math.PI * 2)
         ctx.fill()
       }
+    }
+  }
+
+  #drawTraffic(layout) {
+    if (!this.traffic) return
+    const { ctx } = this
+    const scale = layout.cell / CELL
+    const length = Math.max(4, CAR_LENGTH * scale)
+    const width = Math.max(2.5, CAR_WIDTH * scale)
+
+    for (const car of this.traffic.cars) {
+      const pose = this.traffic.pose(car)
+      const { px, py } = this.#toScreen(layout, pose)
+      ctx.save()
+      ctx.translate(px, py)
+      ctx.rotate(pose.angle)
+      // Innocent cars are black, as in the original
+      ctx.fillStyle = SPECTRUM.black
+      ctx.fillRect(-length / 2, -width / 2, length, width)
+      // A sliver of windscreen so you can see which way it's facing
+      ctx.fillStyle = SPECTRUM.blue
+      ctx.fillRect(length * 0.08, -width * 0.32, length * 0.16, width * 0.64)
+      if (car.id === this.selectedId) {
+        ctx.strokeStyle = SPECTRUM.brightMagenta
+        ctx.lineWidth = 2
+        ctx.strokeRect(-length / 2 - 3, -width / 2 - 3, length + 6, width + 6)
+      }
+      ctx.restore()
     }
   }
 
@@ -290,7 +355,7 @@ export class CityDebugView {
     return id
   }
 
-  #drawPanel(hoveredId) {
+  #drawPanel(hoveredId, { paused, fast }) {
     const { ctx, city } = this
     const { grid } = city
     const top = this.height - MARGIN.bottom + 28
@@ -326,8 +391,27 @@ export class CityDebugView {
       this.#drawLegend(16, top + line * 2)
     }
 
+    if (this.traffic) {
+      const speedLabel = paused ? 'PAUSED' : fast ? 'SPEED X4' : 'SPEED X1'
+      ctx.fillStyle = SPECTRUM.brightGreen
+      ctx.fillText(
+        `TRAFFIC ${this.traffic.count} CARS    ${speedLabel}    CLOCK ${formatClock(this.traffic.time)}    ` +
+          `GRIDLOCKS CLEARED ${this.traffic.unjams}`,
+        16,
+        top + line * 3
+      )
+
+      const selected = this.traffic.cars.find((car) => car.id === this.selectedId)
+      ctx.fillStyle = SPECTRUM.brightMagenta
+      ctx.fillText(selected ? describeCar(this.city, selected) : 'CLICK A CAR TO TRACK IT', 16, top + line * 4)
+    }
+
     ctx.fillStyle = SPECTRUM.cyan
-    ctx.fillText('1-4 CITY    R REROLL THIS CITY    N NEW CITIES    L STREET LABELS', 16, top + line * 3)
+    ctx.fillText(
+      '1-4 CITY   R REROLL   N NEW CITIES   L LABELS   SPACE PAUSE   F FAST   + / - TRAFFIC',
+      16,
+      top + line * 5
+    )
   }
 
   #drawLegend(x, y) {
@@ -391,6 +475,24 @@ function describeJunction(city, id) {
   const roads = grid.degree(id)
   const extra = tags.length ? `   ${tags.join(', ')}` : ''
   return `JUNCTION ${junctionName(grid, id)}   ROADS ${roads}   LEGAL EXITS ${exits}${extra}`
+}
+
+function describeCar(city, car) {
+  const { grid } = city
+  const speed = `SPEED ${Math.round(car.speed)}`
+  if (car.state === 'junction') {
+    return `CAR ${car.id}   CROSSING ${junctionName(grid, car.turn.node)}   ${car.turn.kind.toUpperCase()}   ${speed}`
+  }
+  const lane = car.edge.oneWay ? `   LANE ${car.lane + 1} (ONE-WAY)` : ''
+  const next = car.plan.kind === 'uturn' ? 'TURN ROUND' : car.plan.kind.toUpperCase()
+  const status = car.speed < 0.5 ? '   WAITING' : ''
+  return `CAR ${car.id}   HEADING ${car.dir} TO ${junctionName(grid, car.to)}   NEXT: ${next}${lane}   ${speed}${status}`
+}
+
+function formatClock(seconds) {
+  const minutes = Math.floor(seconds / 60)
+  const secs = Math.floor(seconds % 60)
+  return `${minutes}:${String(secs).padStart(2, '0')}`
 }
 
 function drawChevron(ctx, x, y, angle, size, colour) {
