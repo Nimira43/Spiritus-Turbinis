@@ -8,6 +8,9 @@ import { rowName, columnName, junctionName } from '../city/generator.js'
 import { seedToCode } from '../city/seedStore.js'
 import { CELL } from '../city/geometry.js'
 import { CAR_LENGTH, CAR_WIDTH } from '../traffic/traffic.js'
+import { LOTUS_LENGTH, LOTUS_WIDTH } from '../player/lotus.js'
+
+const FOLLOW_CELL = 260 // screen pixels per city block when the camera follows the Lotus
 
 const FONT = '12px "Courier New", monospace'
 const SMALL_FONT = '11px "Courier New", monospace'
@@ -18,7 +21,7 @@ const LIGHT_COLOURS = {
   red: SPECTRUM.brightRed
 }
 
-const MARGIN = { left: 80, top: 80, right: 40, bottom: 180 }
+const MARGIN = { left: 80, top: 80, right: 40, bottom: 220 }
 
 export class CityDebugView {
   constructor(canvas) {
@@ -29,6 +32,8 @@ export class CityDebugView {
     this.showLabels = true
     this.mouse = null
     this.traffic = null
+    this.game = null
+    this.follow = true
     this.selectedId = null
 
     window.addEventListener('resize', () => this.resize())
@@ -61,8 +66,13 @@ export class CityDebugView {
     this.selectedId = null
   }
 
-  setTraffic(traffic) {
-    this.traffic = traffic
+  setGame(game) {
+    this.game = game
+    this.traffic = game.traffic
+  }
+
+  toggleFollow() {
+    this.follow = !this.follow
   }
 
   #toScreen(layout, point) {
@@ -91,6 +101,18 @@ export class CityDebugView {
   }
 
   #layout() {
+    if (this.follow && this.game) {
+      // Camera centred on the Lotus, zoomed in
+      const scale = FOLLOW_CELL / CELL
+      const viewH = this.height - MARGIN.bottom
+      return {
+        cell: FOLLOW_CELL,
+        ox: this.width / 2 - this.game.lotus.x * scale,
+        oy: viewH / 2 - this.game.lotus.y * scale,
+        road: FOLLOW_CELL * 0.28
+      }
+    }
+
     const { width: w, height: h } = this.city
     const availableW = this.width - MARGIN.left - MARGIN.right
     const availableH = this.height - MARGIN.top - MARGIN.bottom
@@ -110,8 +132,7 @@ export class CityDebugView {
     const layout = this.#layout()
     const at = (x, y) => ({ px: layout.ox + x * layout.cell, py: layout.oy + y * layout.cell })
 
-    this.#drawTitle()
-    if (this.showLabels) this.#drawLabels(layout, at)
+    if (this.showLabels && !this.follow) this.#drawLabels(layout, at)
     this.#drawEntries(layout, at)
     this.#drawRoads(layout, at)
     this.#drawHideouts(layout, at)
@@ -120,7 +141,14 @@ export class CityDebugView {
     this.#drawGarages(layout, at)
     this.#drawLights(layout, at, time)
     this.#drawTraffic(layout)
+    this.#drawLotus(layout)
     const hovered = this.#drawHover(layout, at)
+
+    // Panel and title sit on solid black, since the follow camera draws the city right under them
+    ctx.fillStyle = SPECTRUM.black
+    ctx.fillRect(0, this.height - MARGIN.bottom + 10, this.width, MARGIN.bottom)
+    ctx.fillRect(0, 0, this.width, 36)
+    this.#drawTitle()
     this.#drawPanel(hovered, { paused, fast })
     if (confirmingNew) this.#drawConfirm()
   }
@@ -134,7 +162,7 @@ export class CityDebugView {
     ctx.fillText('SPIRITUS TURBINIS', 16, 14)
     ctx.font = SMALL_FONT
     ctx.fillStyle = SPECTRUM.cyan
-    ctx.fillText('CITY GENERATOR - DEBUG VIEW', 190, 16)
+    ctx.fillText(`DEBUG VIEW - CAMERA: ${this.follow ? 'FOLLOW LOTUS' : 'WHOLE CITY'} (C)`, 190, 16)
   }
 
   #drawLabels(layout, at) {
@@ -338,6 +366,42 @@ export class CityDebugView {
     }
   }
 
+  #drawLotus(layout) {
+    if (!this.game) return
+    const { ctx } = this
+    const lotus = this.game.lotus
+    const scale = layout.cell / CELL
+    const length = Math.max(6, LOTUS_LENGTH * scale)
+    const width = Math.max(3.5, LOTUS_WIDTH * scale)
+    const { px, py } = this.#toScreen(layout, lotus)
+
+    ctx.save()
+    ctx.translate(px, py)
+    ctx.rotate(lotus.angle)
+    ctx.fillStyle = SPECTRUM.brightGreen
+    ctx.fillRect(-length / 2, -width / 2, length, width)
+    ctx.strokeStyle = SPECTRUM.black
+    ctx.lineWidth = Math.max(1, scale * 0.6)
+    ctx.strokeRect(-length / 2, -width / 2, length, width)
+    // Windscreen
+    ctx.fillStyle = SPECTRUM.black
+    ctx.fillRect(length * 0.05, -width * 0.32, length * 0.18, width * 0.64)
+    // Reversing lights
+    if (lotus.reversing) {
+      ctx.fillStyle = SPECTRUM.brightWhite
+      const dot = Math.max(1.5, width * 0.18)
+      ctx.fillRect(-length / 2 - dot, -width * 0.4, dot, dot)
+      ctx.fillRect(-length / 2 - dot, width * 0.4 - dot, dot, dot)
+    }
+    // Flash a red outline when pressed against something
+    if (lotus.touching) {
+      ctx.strokeStyle = SPECTRUM.brightRed
+      ctx.lineWidth = 2
+      ctx.strokeRect(-length / 2 - 3, -width / 2 - 3, length + 6, width + 6)
+    }
+    ctx.restore()
+  }
+
   #drawHover(layout, at) {
     if (!this.mouse) return null
     const { ctx, city } = this
@@ -406,11 +470,30 @@ export class CityDebugView {
       ctx.fillText(selected ? describeCar(this.city, selected) : 'CLICK A CAR TO TRACK IT', 16, top + line * 4)
     }
 
+    if (this.game) {
+      const { lotus, stats, roadMap } = this.game
+      const gear = lotus.reversing ? 'REVERSE' : lotus.swing ? 'SWINGING' : 'DRIVE'
+      const lane = lotus.laneSide === 1 ? 'NEAR SIDE' : 'OFFSIDE'
+      ctx.fillStyle = SPECTRUM.brightGreen
+      ctx.fillText(
+        `LOTUS  ${String(lotus.mph).padStart(3)} MPH  ${gear.padEnd(8)}  HEADING ${lotus.heading}  ` +
+          `ON ${roadMap.describe(lotus.x, lotus.y)}  LANE ${lane}    ` +
+          `KERB HITS ${stats.kerbHits}  CARS HIT ${stats.carsHit}  RED LIGHTS RUN ${stats.redsRun}`,
+        16,
+        top + line * 5
+      )
+    }
+
     ctx.fillStyle = SPECTRUM.cyan
     ctx.fillText(
-      '1-4 CITY   R REROLL   N NEW CITIES   L LABELS   SPACE PAUSE   F FAST   + / - TRAFFIC',
+      'DRIVE: Q ACCELERATE   A BRAKE (HOLD TO REVERSE)   O/P CHANGE LANE   HOLD SPACE + O/P SWING ROUND   ENTER RESTART',
       16,
-      top + line * 5
+      top + line * 6
+    )
+    ctx.fillText(
+      'DEBUG: 1-4 CITY   R REROLL   N NEW CITIES   C CAMERA   L LABELS   H HOLD   F FAST   + / - TRAFFIC',
+      16,
+      top + line * 7
     )
   }
 

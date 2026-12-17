@@ -1,0 +1,198 @@
+// The player's Lotus, driven exactly as in the original:
+//   Q / A      accelerate / brake. Holding A at a standstill engages reverse.
+//   O / P      change lane, but only while moving.
+//   Space+O/P  swing round 90 degrees, to take a corner or as part of a three-point turn.
+//              The swing only progresses while the car is moving.
+
+import { DIRECTIONS } from '../city/streetGrid.js'
+import { CELL, LANE_OFFSET, leftOf } from '../city/geometry.js'
+import { CAR_LENGTH, CAR_WIDTH } from '../traffic/traffic.js'
+
+export const LOTUS_LENGTH = CAR_LENGTH
+export const LOTUS_WIDTH = CAR_WIDTH
+
+const MAX_SPEED = 200 // world units per second (about 150 mph on the dial)
+const MAX_REVERSE = 28
+const ACCEL = 30
+const BRAKE = 110
+const REVERSE_ACCEL = 25
+const DRAG = 12 // engine braking when you lift off
+const REVERSE_DELAY = 0.3 // seconds held at a standstill before reverse engages
+// A swing turns the car a fixed amount per distance travelled, so it only turns while
+// moving and always draws the same tight arc at low speed (three-point turns work).
+// Swing too fast and the arc widens sharply: brake for corners or meet the kerb.
+const SWING_DISTANCE = 11 // units travelled during a full 90-degree swing at safe speed
+const SAFE_SWING_SPEED = 70 // about 52 mph
+const HIT_DEBOUNCE = 0.4 // seconds clear of an obstacle before another hit counts
+const LANE_CHANGE_SPEED = 32 // sideways units per second at full effect
+
+export const MPH_PER_UNIT = 0.75
+
+const LEFT_TURN = { N: 'W', W: 'S', S: 'E', E: 'N' }
+const RIGHT_TURN = { N: 'E', E: 'S', S: 'W', W: 'N' }
+
+const angleOf = (dir) => Math.atan2(DIRECTIONS[dir].dy, DIRECTIONS[dir].dx)
+
+export class Lotus {
+  constructor(city) {
+    this.city = city
+    this.reset()
+  }
+
+  // Start just inside the west entrance (or whichever comes first), facing into the city
+  reset() {
+    const entry = this.city.entries.find((e) => e.dir === 'W') ?? this.city.entries[0]
+    const { x, y } = this.city.grid.nodeXY(entry.node)
+    const heading = DIRECTIONS[entry.dir].opposite
+    const out = DIRECTIONS[entry.dir]
+    const left = leftOf(heading)
+
+    this.heading = heading
+    this.angle = angleOf(heading)
+    this.laneSide = 1 // +1 near side (left), -1 offside (right)
+    this.x = x * CELL + out.dx * CELL * 0.5 + left.x * LANE_OFFSET
+    this.y = y * CELL + out.dy * CELL * 0.5 + left.y * LANE_OFFSET
+    this.speed = 0
+    this.standstillHeld = 0
+    this.swing = null
+    this.touching = null // what we're currently pressed against: 'kerb' | 'car' | null
+    this.clearFor = HIT_DEBOUNCE
+  }
+
+  get mph() {
+    return Math.round(Math.abs(this.speed) * MPH_PER_UNIT)
+  }
+
+  get reversing() {
+    return this.speed < 0
+  }
+
+  get rect() {
+    return { x: this.x, y: this.y, angle: this.angle, length: LOTUS_LENGTH, width: LOTUS_WIDTH }
+  }
+
+  // Returns any new bump this step: { kind: 'kerb' | 'car', car? } or null.
+  // `blocked(rect)` is supplied by the game and says what (if anything) a pose would hit.
+  update(dt, input, blocked) {
+    this.#updateSpeed(dt, input)
+
+    if (!this.swing) {
+      if (input.swingLeft) this.#startSwing(LEFT_TURN[this.heading])
+      else if (input.swingRight) this.#startSwing(RIGHT_TURN[this.heading])
+      else if (Math.abs(this.speed) > 1) {
+        if (input.laneLeft) this.laneSide = 1
+        if (input.laneRight) this.laneSide = -1
+      }
+    }
+
+    const next = this.swing ? this.#swingStep(dt) : this.#driveStep(dt)
+    const hit = blocked({ ...next, length: LOTUS_LENGTH, width: LOTUS_WIDTH })
+
+    if (hit) {
+      // Stop dead against whatever we hit; stay where we were.
+      // Grinding against the same thing only counts once.
+      this.speed = 0
+      const isNew = this.touching !== hit.kind || this.clearFor >= HIT_DEBOUNCE
+      this.touching = hit.kind
+      this.clearFor = 0
+      return isNew ? hit : null
+    }
+
+    this.clearFor += dt
+    if (this.clearFor >= HIT_DEBOUNCE) this.touching = null
+    this.x = next.x
+    this.y = next.y
+    this.angle = next.angle
+    if (this.swing && next.swingProgress !== undefined) {
+      this.swing.progress = next.swingProgress
+      if (this.swing.progress >= 1) this.#finishSwing()
+    }
+    return null
+  }
+
+  #updateSpeed(dt, input) {
+    if (input.accelerate) {
+      this.standstillHeld = 0
+      // Accelerating while reversing brakes first
+      this.speed = this.speed < 0 ? Math.min(0, this.speed + BRAKE * dt) : Math.min(MAX_SPEED, this.speed + ACCEL * dt)
+    } else if (input.brake) {
+      if (this.speed > 0) {
+        this.speed = Math.max(0, this.speed - BRAKE * dt)
+        this.standstillHeld = 0
+      } else if (this.speed === 0 && this.standstillHeld < REVERSE_DELAY) {
+        this.standstillHeld += dt
+      } else {
+        this.speed = Math.max(-MAX_REVERSE, this.speed - REVERSE_ACCEL * dt)
+      }
+    } else {
+      this.standstillHeld = 0
+      if (this.speed > 0) this.speed = Math.max(0, this.speed - DRAG * dt)
+      else if (this.speed < 0) this.speed = Math.min(0, this.speed + DRAG * 2 * dt)
+    }
+  }
+
+  #startSwing(newHeading) {
+    const from = angleOf(this.heading)
+    const turnsLeft = LEFT_TURN[this.heading] === newHeading
+    const tooFast = Math.max(1, Math.abs(this.speed) / SAFE_SWING_SPEED)
+    this.swing = {
+      from,
+      to: from + (turnsLeft ? -Math.PI / 2 : Math.PI / 2),
+      newHeading,
+      progress: 0,
+      distance: SWING_DISTANCE * tooFast * tooFast
+    }
+  }
+
+  #finishSwing() {
+    this.heading = this.swing.newHeading
+    this.angle = angleOf(this.heading)
+    this.swing = null
+
+    // Settle into whichever lane of the new road we're nearest
+    const left = leftOf(this.heading)
+    const centre = this.#roadCentre()
+    const offset = (this.x - centre.x) * left.x + (this.y - centre.y) * left.y
+    this.laneSide = offset >= 0 ? 1 : -1
+  }
+
+  // While swinging, the car travels along its current (rotating) direction
+  #swingStep(dt) {
+    const travelled = Math.abs(this.speed) * dt
+    const progress = Math.min(1, this.swing.progress + travelled / this.swing.distance)
+    const angle = this.swing.from + (this.swing.to - this.swing.from) * progress
+    return {
+      x: this.x + Math.cos(angle) * this.speed * dt,
+      y: this.y + Math.sin(angle) * this.speed * dt,
+      angle,
+      swingProgress: progress
+    }
+  }
+
+  // Normal driving: straight along the heading, drifting sideways towards the chosen lane
+  #driveStep(dt) {
+    const d = DIRECTIONS[this.heading]
+    const left = leftOf(this.heading)
+    const centre = this.#roadCentre()
+    const offset = (this.x - centre.x) * left.x + (this.y - centre.y) * left.y
+    const target = this.laneSide * LANE_OFFSET
+
+    const effect = Math.min(1, Math.abs(this.speed) / 15)
+    const maxShift = LANE_CHANGE_SPEED * effect * dt
+    const shift = Math.max(-maxShift, Math.min(maxShift, target - offset))
+
+    return {
+      x: this.x + d.dx * this.speed * dt + left.x * shift,
+      y: this.y + d.dy * this.speed * dt + left.y * shift,
+      angle: angleOf(this.heading)
+    }
+  }
+
+  // The centre line of the road we're on, along our sideways axis
+  #roadCentre() {
+    return {
+      x: Math.round(this.x / CELL) * CELL,
+      y: Math.round(this.y / CELL) * CELL
+    }
+  }
+}

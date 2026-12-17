@@ -15,8 +15,8 @@ import {
   axisOf
 } from '../city/geometry.js'
 
-export const CAR_LENGTH = 9
-export const CAR_WIDTH = 5
+export const CAR_LENGTH = 11
+export const CAR_WIDTH = 6
 
 const GAP = 3 // bumper-to-bumper space kept in queues
 const ACCEL = 35
@@ -103,6 +103,7 @@ export class Traffic {
     this.nextId = 1
     this.time = 0
     this.unjams = 0
+    this.player = null // the Lotus's position, so traffic can stop for it
     this.#index()
     this.setCount(count)
   }
@@ -200,6 +201,11 @@ export class Traffic {
 
     const queue = this.lanes.get(laneKey(edge.index, to, lane)) ?? []
     if (queue.some((other) => Math.abs(other.s - s) < CAR_LENGTH + GAP * 2)) return false
+    {
+      const start = nodePosition(this.grid, from)
+      const d = DIRECTIONS[directionBetween(this.grid, from, to)]
+      if (this.#nearPlayer(start.x + d.dx * s, start.y + d.dy * s)) return false
+    }
 
     const car = {
       id: this.nextId++,
@@ -300,6 +306,34 @@ export class Traffic {
     }
   }
 
+  // --- the player ---------------------------------------------------------
+
+  // Distance to the Lotus if it's in this car's path ahead, else Infinity
+  #playerAhead(car) {
+    if (!this.player) return Infinity
+    const pose = this.pose(car)
+    const dx = this.player.x - pose.x
+    const dy = this.player.y - pose.y
+    const cos = Math.cos(pose.angle)
+    const sin = Math.sin(pose.angle)
+    const ahead = dx * cos + dy * sin
+    const across = -dx * sin + dy * cos
+    if (ahead <= 0 || ahead > LOOK_AHEAD || Math.abs(across) > CAR_WIDTH + 2) return Infinity
+    return ahead - CAR_LENGTH - GAP
+  }
+
+  #playerInJunction(node) {
+    if (!this.player) return false
+    const centre = nodePosition(this.grid, node)
+    const reach = CLEARANCE + CAR_LENGTH / 2
+    return Math.abs(this.player.x - centre.x) < reach && Math.abs(this.player.y - centre.y) < reach
+  }
+
+  // Spawning: don't drop a car on top of the player
+  #nearPlayer(x, y) {
+    return this.player && Math.hypot(this.player.x - x, this.player.y - y) < CAR_LENGTH * 3
+  }
+
   // --- rules of the road -------------------------------------------------
 
   #mayEnter(car, distanceToLine) {
@@ -313,6 +347,9 @@ export class Traffic {
       // On amber: stop if you comfortably can, otherwise carry on through
       if (signal === 'amber' && distanceToLine > brakingDistance(car.speed) + 1) return false
     }
+
+    // Give way to the Lotus if it's sitting in (or swinging through) the junction
+    if (this.#playerInJunction(node)) return false
 
     const mine = this.#movementOf(car)
 
@@ -352,6 +389,9 @@ export class Traffic {
       }
     }
 
+    const playerGap = this.#playerAhead(car)
+    obstacle = Math.min(obstacle, playerGap)
+
     let allowed = car.committed
     if (!car.committed && distanceToLine < LOOK_AHEAD) {
       allowed = this.#mayEnter(car, distanceToLine)
@@ -370,7 +410,14 @@ export class Traffic {
     }
 
     this.#accelerate(car, target, dt)
+    const startS = car.s
     car.s += car.speed * dt
+
+    // Never drive into the Lotus, even if it cuts in sharply
+    if (playerGap < Infinity) {
+      car.s = Math.min(car.s, startS + Math.max(0, playerGap))
+      if (playerGap <= 0) car.speed = 0
+    }
 
     // Never run into the car in front or through a stop line we weren't allowed past
     if (leader) car.s = Math.min(car.s, leader.s - CAR_LENGTH - 0.5)
@@ -403,9 +450,13 @@ export class Traffic {
       if (other.turn.t > turn.t) obstacle = Math.min(obstacle, other.turn.t - turn.t - CAR_LENGTH - GAP)
     }
 
+    const playerGap = this.#playerAhead(car)
+    obstacle = Math.min(obstacle, playerGap)
+
     let target = turnSpeed(turn.kind, car.cruise)
     if (obstacle < Infinity) target = Math.min(target, Math.sqrt(2 * BRAKE * Math.max(0, obstacle)))
     this.#accelerate(car, target, dt)
+    if (playerGap <= 0) car.speed = 0
     turn.t += car.speed * dt
 
     if (turn.t >= turn.length) {
