@@ -125,6 +125,10 @@ export class CityDebugView {
 
   render(time, { confirmingNew, paused, fast }) {
     const { ctx } = this
+    // The chase view shares this canvas and resets the transform, so set it every frame
+    const ratio = window.devicePixelRatio || 1
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+    ctx.imageSmoothingEnabled = true
     ctx.fillStyle = SPECTRUM.black
     ctx.fillRect(0, 0, this.width, this.height)
     if (!this.city) return

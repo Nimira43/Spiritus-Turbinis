@@ -13,9 +13,16 @@ npm install
 npm run dev
 ```
 
-## Current stage: driving the Lotus
+## Current stage: the chase view
 
-The game currently boots straight into a top-down debug view: you drive the Lotus round the city and its traffic, with the camera following you.
+The game boots straight into the chase view: the street seen from behind the Lotus, rendered at the Spectrum's own 256x192 and scaled up by a whole number so every pixel stays sharp, with a black border round it. **V** switches to the top-down debug view and back.
+
+- **3D city:** buildings with windows (one block per square of roads, merging where roads are missing, plus a ring of buildings round the city's edge), road surface with centre-line dashes, garages, and traffic-light posts on the near-side corners showing the live signal.
+- **Cars:** each car is a body with a cabin on top, with rear lights, plus white reversing lights on the Lotus.
+- **Camera:** sits behind the Lotus and turns with it through swings, pulling in so it never ends up inside a building on a tight corner.
+- **Dashboard:** speed (MPH/REV) with a bar, heading, lane, hits, location, clock, and a message strip ("CRASH! INNOCENT CAR HIT", "MIND THE KERB!", "RED LIGHT JUMPED!").
+- **Colours:** all chase-view colours live in `src/view/chasePalette.js`, ready to tune to match the original.
+- **Text:** a placeholder crisp font (system font snapped to hard pixels) until a proper 8x8 font goes in.
 
 ### Driving (the original's controls)
 
@@ -29,6 +36,7 @@ The game currently boots straight into a top-down debug view: you drive the Lotu
 
 Cursor keys also work for Q/A/O/P.
 
+- **Stuck mid-swing?** A blocked swing can still move straight along the car's current angle, so backing up and going again always gets you out. Swinging the other way mid-swing (Space + the opposite key) turns you back to where you started.
 - **Swinging round** is how you take corners and do three-point turns: brake into reverse, swing, then go forward and swing again. A swing turns the car a fixed amount per distance travelled, so it only turns while moving and always draws the same tight arc at low speed. Above about 52 mph the arc widens sharply, so brake for corners or meet the kerb.
 - **Lanes:** any road has two lanes for you, so you can overtake on the wrong side.
 - **Hits:** the Lotus stops dead against kerbs and cars. Grinding against the same thing counts once.
@@ -42,7 +50,8 @@ Each of the four cities is built from a single seed, so the same seed always reb
 | Key | Action |
 | --- | --- |
 | 1-4 | Show city 1-4 |
-| C | Camera: follow the Lotus / whole city |
+| V | Chase view / top-down debug view |
+| C | Debug view camera: follow the Lotus / whole city |
 | R | Reroll just this city (new seed, saved) |
 | N | Generate four new cities (asks Y/N first) |
 | L | Toggle street labels |
@@ -113,6 +122,12 @@ src/
     seedStore.js           Saving/loading the four seeds (Continue / New)
   traffic/
     traffic.js             Civilian traffic: lanes, lights, give way, queues, turns
+  view/
+    chaseView.js           The chase view and dashboard, drawn at 256x192
+    cityScene.js           A city's 3D dressing: roads, markings, buildings, garages, light posts
+    projector.js           Camera, near-plane clipping and projection
+    chasePalette.js        Chase-view colours
+    pixelText.js           Crisp text for the low-res screen
   debug/
     cityDebugView.js       Top-down debug renderer
 ```
@@ -122,7 +137,7 @@ src/
 1. ~~City generator with debug view~~
 2. ~~Traffic AI and lights, watched from above~~
 3. ~~The Lotus, driven top-down with the original controls~~
-4. The pseudo-3D chase view
+4. ~~The chase view~~
 5. The smugglers: delivery cars, armoured car, hit cars, hideouts, HQ messages
 6. Fuel, damage, garages, scoring, the map screen
 7. The loading sequence (type LOAD ""), title screen with Continue / New, sound

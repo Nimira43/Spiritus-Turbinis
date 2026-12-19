@@ -5,10 +5,10 @@ import { loadOrCreateSeeds, createNewSeeds, saveSeeds, randomSeed } from './city
 import { Game } from './game.js'
 import { Controls } from './input/controls.js'
 import { CityDebugView } from './debug/cityDebugView.js'
+import { ChaseView } from './view/chaseView.js'
 
-// For now the game boots straight into a top-down debug view: drive the Lotus round
-// the city and its traffic. The loading sequence, title screen (Continue / New) and the
-// chase view come later.
+// The game boots straight into the chase view (V switches to the top-down debug view).
+// The loading sequence and title screen (Continue / New) come later.
 
 const STEP = 1 / 60 // the simulation always runs in fixed 1/60 s steps
 const TRAFFIC_DENSITY = 0.22 // cars per road segment
@@ -16,6 +16,7 @@ const TRAFFIC_STEP = 10 // cars added/removed per + / - press
 
 const canvas = document.querySelector('#screen')
 const view = new CityDebugView(canvas)
+const chaseView = new ChaseView(canvas)
 const controls = new Controls()
 
 const state = {
@@ -25,7 +26,8 @@ const state = {
   game: null,
   confirmingNew: false,
   paused: false,
-  fast: false
+  fast: false,
+  mode: 'chase' // 'chase' | 'debug'
 }
 
 function showCity(index) {
@@ -37,6 +39,7 @@ function showCity(index) {
   const roads = state.city.grid.edges.filter((edge) => edge.present).length
   state.game = new Game(state.city, Math.round(roads * TRAFFIC_DENSITY))
   view.setGame(state.game)
+  chaseView.setGame(state.game)
 }
 
 // Debug keys. Driving keys (Q A O P Space and the cursor keys) are handled by Controls.
@@ -65,6 +68,8 @@ window.addEventListener('keydown', (event) => {
     state.confirmingNew = true
   } else if (key === 'l') {
     view.toggleLabels()
+  } else if (key === 'v') {
+    state.mode = state.mode === 'chase' ? 'debug' : 'chase'
   } else if (key === 'c') {
     view.toggleFollow()
   } else if (key === 'h') {
@@ -97,7 +102,8 @@ function frame(now) {
   }
 
   // Lights run on the simulation clock, so holding freezes them too
-  view.render(state.game.traffic.time, state)
+  if (state.mode === 'chase' && !state.confirmingNew) chaseView.render()
+  else view.render(state.game.traffic.time, state)
   requestAnimationFrame(frame)
 }
 

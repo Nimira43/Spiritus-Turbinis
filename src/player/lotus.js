@@ -83,10 +83,27 @@ export class Lotus {
         if (input.laneLeft) this.laneSide = 1
         if (input.laneRight) this.laneSide = -1
       }
+    } else if ((input.swingLeft && this.swing.turnsLeft === false) || (input.swingRight && this.swing.turnsLeft)) {
+      // Swinging the other way mid-swing turns you back to where you started
+      this.#reverseSwing()
     }
 
-    const next = this.swing ? this.#swingStep(dt) : this.#driveStep(dt)
-    const hit = blocked({ ...next, length: LOTUS_LENGTH, width: LOTUS_WIDTH })
+    let next = this.swing ? this.#swingStep(dt) : this.#driveStep(dt)
+    let hit = blocked({ ...next, length: LOTUS_LENGTH, width: LOTUS_WIDTH })
+
+    // A swing that's blocked can still move straight along the car's current angle,
+    // so you can always creep forwards or back out of a tight spot and carry on turning
+    if (hit && this.swing && Math.abs(this.speed) > 0.5) {
+      const straight = {
+        x: this.x + Math.cos(this.angle) * this.speed * dt,
+        y: this.y + Math.sin(this.angle) * this.speed * dt,
+        angle: this.angle
+      }
+      if (!blocked({ ...straight, length: LOTUS_LENGTH, width: LOTUS_WIDTH })) {
+        next = straight
+        hit = null
+      }
+    }
 
     if (hit) {
       // Stop dead against whatever we hit; stay where we were.
@@ -138,10 +155,26 @@ export class Lotus {
     this.swing = {
       from,
       to: from + (turnsLeft ? -Math.PI / 2 : Math.PI / 2),
+      oldHeading: this.heading,
       newHeading,
+      turnsLeft,
       progress: 0,
       distance: SWING_DISTANCE * tooFast * tooFast
     }
+  }
+
+  // Undo a swing part-way: rotate back towards the original heading from where we are now
+  #reverseSwing() {
+    const { swing } = this
+    swing.from = this.angle
+    swing.to = angleOf(swing.oldHeading)
+    // Keep the angles on the same side of ±180 so the turn goes the short way
+    while (swing.to - swing.from > Math.PI) swing.to -= Math.PI * 2
+    while (swing.from - swing.to > Math.PI) swing.to += Math.PI * 2
+    swing.distance = Math.max(1, swing.distance * swing.progress)
+    swing.progress = 0
+    ;[swing.oldHeading, swing.newHeading] = [swing.newHeading, swing.oldHeading]
+    swing.turnsLeft = !swing.turnsLeft
   }
 
   #finishSwing() {

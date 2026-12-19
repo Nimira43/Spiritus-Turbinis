@@ -20,12 +20,23 @@ export class Game {
 
     this.stats = { kerbHits: 0, carsHit: 0, redsRun: 0 }
     this.lastJunction = null
+    this.message = null // { text, until, alert } shown on the dashboard
+  }
+
+  say(text, { seconds = 2, alert = false } = {}) {
+    this.message = { text, until: this.traffic.time + seconds, alert }
   }
 
   update(dt, input) {
     const hit = this.lotus.update(dt, input, (rect) => this.#blocked(rect))
-    if (hit?.kind === 'kerb') this.stats.kerbHits++
-    if (hit?.kind === 'car') this.stats.carsHit++
+    if (hit?.kind === 'kerb') {
+      this.stats.kerbHits++
+      this.say('MIND THE KERB!', { alert: true })
+    }
+    if (hit?.kind === 'car') {
+      this.stats.carsHit++
+      this.say('CRASH! INNOCENT CAR HIT', { alert: true })
+    }
 
     this.#checkRedLight()
     this.traffic.update(dt)
@@ -67,7 +78,10 @@ export class Game {
       if (light) {
         const state = lightState(light, this.traffic.time)
         const signal = axisOf(this.lotus.heading) === 'ns' ? state.ns : state.ew
-        if (signal === 'red' && Math.abs(this.lotus.speed) > 1) this.stats.redsRun++
+        if (signal === 'red' && Math.abs(this.lotus.speed) > 1) {
+          this.stats.redsRun++
+          this.say('RED LIGHT JUMPED!', { alert: true })
+        }
       }
     }
     this.lastJunction = junction
