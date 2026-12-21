@@ -1,19 +1,22 @@
-// The chase view: the street seen from just behind and above the Lotus, as in the
-// original. Everything is drawn at the Spectrum's own resolution (256x192) and then
-// scaled up by a whole number, so every pixel stays hard-edged.
+// The chase view: the street seen from just behind and above the Lotus (the default),
+// or from the driver's seat with the cockpit around you, as in the original.
+// Everything is drawn at the Spectrum's own resolution (256x192) and then scaled up
+// by a whole number, so every pixel stays hard-edged.
 
 import { makeCamera, drawPolygon, tracePolygon, depthOf } from './projector.js'
 import { CityScene } from './cityScene.js'
 import { CHASE_PALETTE as PAL } from './chasePalette.js'
 import { drawPixelText } from './pixelText.js'
-import { rectCorners } from '../core/collision.js'
+import { drawVehicle } from './vehicleRenderer.js'
+import { trafficModelFor } from './vehicleModels.js'
+import { drawCockpit, COCKPIT_VIEW_BOTTOM } from './cockpit.js'
 import { lightState } from '../city/trafficLights.js'
 import { CAR_LENGTH, CAR_WIDTH } from '../traffic/traffic.js'
 import { LOTUS_LENGTH, LOTUS_WIDTH } from '../player/lotus.js'
 
 const SCREEN_W = 256
 const SCREEN_H = 192
-const VIEW_H = 132 // the street view; the dashboard fills the rest
+const VIEW_H = 132 // behind-the-car view: the street; the dashboard fills the rest
 
 const CAMERA_BACK = 24
 const CAMERA_MIN_BACK = 5
@@ -21,29 +24,18 @@ const CAMERA_HEIGHT = 10.5
 const FOCAL = 150
 const HORIZON = 48
 
+// Cockpit view: the driver sits on the right (it's a British car), eyes low in a low car
+const DRIVER_FORWARD = 0.5
+const DRIVER_RIGHT = 1.2
+const DRIVER_EYE = 3.1
+const COCKPIT_HORIZON = 62
+
 const DRAW_DISTANCE = 460
 const WINDOW_DISTANCE = 240
 const MARKING_DISTANCE = 220
 
-const TRAFFIC_STYLE = {
-  length: CAR_LENGTH,
-  width: CAR_WIDTH,
-  bodyHeight: 3.5,
-  cabinHeight: 2.3,
-  body: PAL.trafficBody,
-  outline: PAL.trafficOutline,
-  glass: PAL.glass
-}
-
-const LOTUS_STYLE = {
-  length: LOTUS_LENGTH,
-  width: LOTUS_WIDTH,
-  bodyHeight: 2.8,
-  cabinHeight: 1.9,
-  body: PAL.lotusBody,
-  outline: PAL.lotusOutline,
-  glass: PAL.lotusGlass
-}
+const TRAFFIC_SIZE = { length: CAR_LENGTH, width: CAR_WIDTH }
+const LOTUS_SIZE = { length: LOTUS_LENGTH, width: LOTUS_WIDTH }
 
 export class ChaseView {
   constructor(canvas) {
@@ -56,6 +48,13 @@ export class ChaseView {
     this.game = null
     this.scene = null
     this.cameraBack = CAMERA_BACK
+    this.cockpit = false // false: behind the car (default); true: driver's seat
+    this.wheelTurn = 0
+  }
+
+  toggleCockpit() {
+    this.cockpit = !this.cockpit
+    this.cameraBack = CAMERA_BACK
   }
 
   setGame(game) {
@@ -66,14 +65,36 @@ export class ChaseView {
 
   render() {
     if (!this.game) return
-    this.#drawStreet()
-    this.#drawDashboard()
+    if (this.cockpit) {
+      // Ease the wheel towards where the car is steering
+      this.wheelTurn += (this.game.lotus.steer - this.wheelTurn) * 0.3
+      this.#drawStreet(this.#cockpitCamera(), COCKPIT_VIEW_BOTTOM, COCKPIT_HORIZON, false)
+      drawCockpit(this.g, this.game, this.wheelTurn)
+    } else {
+      this.#drawStreet(this.#chaseCamera(), VIEW_H, HORIZON, true)
+      this.#drawDashboard()
+    }
     this.#present()
   }
 
   // --- the street ---------------------------------------------------------
 
-  #camera() {
+  #cockpitCamera() {
+    const { lotus } = this.game
+    const cos = Math.cos(lotus.angle)
+    const sin = Math.sin(lotus.angle)
+    return makeCamera({
+      x: lotus.x + cos * DRIVER_FORWARD - sin * DRIVER_RIGHT,
+      y: lotus.y + sin * DRIVER_FORWARD + cos * DRIVER_RIGHT,
+      angle: lotus.angle,
+      height: DRIVER_EYE,
+      focal: FOCAL,
+      centreX: SCREEN_W / 2,
+      horizonY: COCKPIT_HORIZON
+    })
+  }
+
+  #chaseCamera() {
     const { lotus, roadMap } = this.game
     const cos = Math.cos(lotus.angle)
     const sin = Math.sin(lotus.angle)
@@ -94,20 +115,19 @@ export class ChaseView {
     })
   }
 
-  #drawStreet() {
+  #drawStreet(cam, viewHeight, horizon, showLotus) {
     const { g, scene } = this
     const { lotus, traffic } = this.game
-    const cam = this.#camera()
 
     g.save()
     g.beginPath()
-    g.rect(0, 0, SCREEN_W, VIEW_H)
+    g.rect(0, 0, SCREEN_W, viewHeight)
     g.clip()
 
     g.fillStyle = PAL.sky
-    g.fillRect(0, 0, SCREEN_W, HORIZON)
+    g.fillRect(0, 0, SCREEN_W, horizon)
     g.fillStyle = PAL.ground
-    g.fillRect(0, HORIZON, SCREEN_W, VIEW_H - HORIZON)
+    g.fillRect(0, horizon, SCREEN_W, viewHeight - horizon)
 
     const inRange = (x, y, range, slack) => {
       const depth = depthOf(cam, x, y)
@@ -150,13 +170,16 @@ export class ChaseView {
       const pose = traffic.pose(car)
       const distance = Math.hypot(pose.x - cam.x, pose.y - cam.y)
       if (distance < DRAW_DISTANCE && depthOf(cam, pose.x, pose.y) > -CAR_LENGTH) {
-        items.push({ distance, draw: () => this.#drawCar(cam, pose, TRAFFIC_STYLE) })
+        const model = trafficModelFor(car.id)
+        items.push({ distance, draw: () => drawVehicle(g, cam, pose, model, TRAFFIC_SIZE, PAL.traffic) })
       }
     }
-    items.push({
-      distance: Math.hypot(lotus.x - cam.x, lotus.y - cam.y),
-      draw: () => this.#drawCar(cam, lotus, LOTUS_STYLE, lotus.reversing)
-    })
+    if (showLotus) {
+      items.push({
+        distance: Math.hypot(lotus.x - cam.x, lotus.y - cam.y),
+        draw: () => drawVehicle(g, cam, lotus, 'wedge', LOTUS_SIZE, PAL.lotus, { reversing: lotus.reversing })
+      })
+    }
 
     items.sort((a, b) => b.distance - a.distance)
     for (const item of items) item.draw()
@@ -225,50 +248,6 @@ export class ChaseView {
     drawBox(g, cam, head, 11, 15, PAL.signals[signal], PAL.edge)
   }
 
-  // A car as two boxes: the body, and a cabin set back on top of it
-  #drawCar(cam, pose, style, reversing = false) {
-    const { g } = this
-    const cos = Math.cos(pose.angle)
-    const sin = Math.sin(pose.angle)
-
-    const body = rectCorners({ x: pose.x, y: pose.y, angle: pose.angle, length: style.length, width: style.width })
-    drawOrientedBox(g, cam, body, 0, style.bodyHeight, style.body, style.outline)
-
-    // Rear lights, visible when we're behind it
-    const rearX = pose.x - cos * (style.length / 2 + 0.05)
-    const rearY = pose.y - sin * (style.length / 2 + 0.05)
-    const facingAway = (cam.x - rearX) * -cos + (cam.y - rearY) * -sin > 0
-    if (facingAway) {
-      const lights = reversing ? PAL.reversingLights : PAL.rearLights
-      for (const side of [-1, 1]) {
-        const offset = side * (style.width / 2 - 1.2)
-        const cx = rearX - sin * offset
-        const cy = rearY + cos * offset
-        const half = 0.8
-        drawPolygon(
-          g,
-          cam,
-          [
-            [cx - sin * half, cy + cos * half, 1.4],
-            [cx + sin * half, cy - cos * half, 1.4],
-            [cx + sin * half, cy - cos * half, 2.4],
-            [cx - sin * half, cy + cos * half, 2.4]
-          ],
-          lights
-        )
-      }
-    }
-
-    const cabin = rectCorners({
-      x: pose.x - cos * style.length * 0.08,
-      y: pose.y - sin * style.length * 0.08,
-      angle: pose.angle,
-      length: style.length * 0.55,
-      width: style.width * 0.84
-    })
-    drawOrientedBox(g, cam, cabin, style.bodyHeight, style.bodyHeight + style.cabinHeight, style.glass, style.outline)
-  }
-
   // --- the dashboard ------------------------------------------------------
 
   #drawDashboard() {
@@ -329,15 +308,38 @@ export class ChaseView {
   #present() {
     const { ctx, canvas } = this
     ctx.setTransform(1, 0, 0, 1, 0, 0)
-    ctx.imageSmoothingEnabled = false
     ctx.fillStyle = PAL.border
     ctx.fillRect(0, 0, canvas.width, canvas.height)
 
-    // Largest whole-number scale that still leaves a Spectrum-style border
-    const scale = Math.max(1, Math.floor(Math.min(canvas.width / (SCREEN_W + 48), canvas.height / (SCREEN_H + 40))))
-    const w = SCREEN_W * scale
-    const h = SCREEN_H * scale
-    ctx.drawImage(this.screen, Math.floor((canvas.width - w) / 2), Math.floor((canvas.height - h) / 2), w, h)
+    // Fill the window, leaving a thin Spectrum-style border
+    const border = Math.round(Math.min(canvas.width, canvas.height) * 0.025)
+    const scale = Math.min((canvas.width - border * 2) / SCREEN_W, (canvas.height - border * 2) / SCREEN_H)
+    const w = Math.round(SCREEN_W * scale)
+    const h = Math.round(SCREEN_H * scale)
+    const x = Math.floor((canvas.width - w) / 2)
+    const y = Math.floor((canvas.height - h) / 2)
+
+    // "Sharp" scaling: blow the pixels up by the largest whole number with no smoothing,
+    // then do only the small remaining step smoothly. Every pixel stays the same size
+    // and hard-edged, with none of the uneven columns a fractional nearest-neighbour gives.
+    const whole = Math.max(1, Math.floor(scale))
+    if (whole === scale) {
+      ctx.imageSmoothingEnabled = false
+      ctx.drawImage(this.screen, x, y, w, h)
+      return
+    }
+    if (!this.upscaled || this.upscaled.width !== SCREEN_W * whole) {
+      this.upscaled = document.createElement('canvas')
+      this.upscaled.width = SCREEN_W * whole
+      this.upscaled.height = SCREEN_H * whole
+    }
+    const up = this.upscaled.getContext('2d')
+    up.imageSmoothingEnabled = false
+    up.drawImage(this.screen, 0, 0, this.upscaled.width, this.upscaled.height)
+
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(this.upscaled, x, y, w, h)
   }
 }
 
@@ -393,40 +395,6 @@ function drawBox(g, cam, box, z0, z1, fill, stroke) {
         [box.maxX, box.maxY, z1],
         [box.minX, box.maxY, z1]
       ],
-      fill,
-      stroke
-    )
-  }
-}
-
-function drawOrientedBox(g, cam, corners, z0, z1, fill, stroke) {
-  const cx = corners.reduce((sum, c) => sum + c.x, 0) / 4
-  const cy = corners.reduce((sum, c) => sum + c.y, 0) / 4
-
-  for (let i = 0; i < 4; i++) {
-    const a = corners[i]
-    const b = corners[(i + 1) % 4]
-    const mx = (a.x + b.x) / 2
-    const my = (a.y + b.y) / 2
-    if ((cam.x - mx) * (mx - cx) + (cam.y - my) * (my - cy) <= 0) continue
-    drawPolygon(
-      g,
-      cam,
-      [
-        [a.x, a.y, z0],
-        [b.x, b.y, z0],
-        [b.x, b.y, z1],
-        [a.x, a.y, z1]
-      ],
-      fill,
-      stroke
-    )
-  }
-  if (cam.height > z1) {
-    drawPolygon(
-      g,
-      cam,
-      corners.map((c) => [c.x, c.y, z1]),
       fill,
       stroke
     )

@@ -1,45 +1,103 @@
-// Crisp text for the 256x192 screen. Canvas text is always anti-aliased, so each string
-// is drawn once off-screen, snapped to hard pixels, and cached.
-// (A placeholder until a proper 8x8 Spectrum-style font goes in.)
+// A hand-drawn 5x7 bitmap font for the 256x192 screen, so text is crisp and identical
+// on every machine. Each glyph is 7 rows of 5 pixels; characters advance 6 pixels.
+// `size` 16 (or more) draws at double size, for big numbers like the speed.
+
+const GLYPHS = {
+  A: ['.###.', '#...#', '#...#', '#####', '#...#', '#...#', '#...#'],
+  B: ['####.', '#...#', '#...#', '####.', '#...#', '#...#', '####.'],
+  C: ['.###.', '#...#', '#....', '#....', '#....', '#...#', '.###.'],
+  D: ['####.', '#...#', '#...#', '#...#', '#...#', '#...#', '####.'],
+  E: ['#####', '#....', '#....', '####.', '#....', '#....', '#####'],
+  F: ['#####', '#....', '#....', '####.', '#....', '#....', '#....'],
+  G: ['.###.', '#...#', '#....', '#.###', '#...#', '#...#', '.####'],
+  H: ['#...#', '#...#', '#...#', '#####', '#...#', '#...#', '#...#'],
+  I: ['.###.', '..#..', '..#..', '..#..', '..#..', '..#..', '.###.'],
+  J: ['..###', '...#.', '...#.', '...#.', '#..#.', '#..#.', '.##..'],
+  K: ['#...#', '#..#.', '#.#..', '##...', '#.#..', '#..#.', '#...#'],
+  L: ['#....', '#....', '#....', '#....', '#....', '#....', '#####'],
+  M: ['#...#', '##.##', '#.#.#', '#.#.#', '#...#', '#...#', '#...#'],
+  N: ['#...#', '#...#', '##..#', '#.#.#', '#..##', '#...#', '#...#'],
+  O: ['.###.', '#...#', '#...#', '#...#', '#...#', '#...#', '.###.'],
+  P: ['####.', '#...#', '#...#', '####.', '#....', '#....', '#....'],
+  Q: ['.###.', '#...#', '#...#', '#...#', '#.#.#', '#..#.', '.##.#'],
+  R: ['####.', '#...#', '#...#', '####.', '#.#..', '#..#.', '#...#'],
+  S: ['.####', '#....', '#....', '.###.', '....#', '....#', '####.'],
+  T: ['#####', '..#..', '..#..', '..#..', '..#..', '..#..', '..#..'],
+  U: ['#...#', '#...#', '#...#', '#...#', '#...#', '#...#', '.###.'],
+  V: ['#...#', '#...#', '#...#', '#...#', '#...#', '.#.#.', '..#..'],
+  W: ['#...#', '#...#', '#...#', '#.#.#', '#.#.#', '#.#.#', '.#.#.'],
+  X: ['#...#', '#...#', '.#.#.', '..#..', '.#.#.', '#...#', '#...#'],
+  Y: ['#...#', '#...#', '.#.#.', '..#..', '..#..', '..#..', '..#..'],
+  Z: ['#####', '....#', '...#.', '..#..', '.#...', '#....', '#####'],
+  0: ['.###.', '#...#', '#..##', '#.#.#', '##..#', '#...#', '.###.'],
+  1: ['..#..', '.##..', '..#..', '..#..', '..#..', '..#..', '.###.'],
+  2: ['.###.', '#...#', '....#', '...#.', '..#..', '.#...', '#####'],
+  3: ['#####', '...#.', '..#..', '...#.', '....#', '#...#', '.###.'],
+  4: ['...#.', '..##.', '.#.#.', '#..#.', '#####', '...#.', '...#.'],
+  5: ['#####', '#....', '####.', '....#', '....#', '#...#', '.###.'],
+  6: ['..##.', '.#...', '#....', '####.', '#...#', '#...#', '.###.'],
+  7: ['#####', '....#', '...#.', '..#..', '.#...', '.#...', '.#...'],
+  8: ['.###.', '#...#', '#...#', '.###.', '#...#', '#...#', '.###.'],
+  9: ['.###.', '#...#', '#...#', '.####', '....#', '...#.', '.##..'],
+  ' ': ['.....', '.....', '.....', '.....', '.....', '.....', '.....'],
+  ':': ['.....', '.##..', '.##..', '.....', '.##..', '.##..', '.....'],
+  '/': ['.....', '....#', '...#.', '..#..', '.#...', '#....', '.....'],
+  '-': ['.....', '.....', '.....', '#####', '.....', '.....', '.....'],
+  '!': ['..#..', '..#..', '..#..', '..#..', '..#..', '.....', '..#..'],
+  '.': ['.....', '.....', '.....', '.....', '.....', '.##..', '.##..'],
+  ',': ['.....', '.....', '.....', '.....', '.##..', '..#..', '.#...'],
+  "'": ['..#..', '..#..', '.#...', '.....', '.....', '.....', '.....'],
+  '?': ['.###.', '#...#', '....#', '...#.', '..#..', '.....', '..#..'],
+  '(': ['...#.', '..#..', '.#...', '.#...', '.#...', '..#..', '...#.'],
+  ')': ['.#...', '..#..', '...#.', '...#.', '...#.', '..#..', '.#...'],
+  '+': ['.....', '..#..', '..#..', '#####', '..#..', '..#..', '.....'],
+  '%': ['##...', '##..#', '...#.', '..#..', '.#...', '#..##', '...##'],
+  '*': ['.....', '#.#.#', '.###.', '#####', '.###.', '#.#.#', '.....']
+}
+
+const ADVANCE = 6
+const HEIGHT = 7
 
 const cache = new Map()
 const MAX_CACHE = 400
 
-function renderText(text, colour, size) {
-  const font = `bold ${size}px "Courier New", monospace`
-  const measure = document.createElement('canvas').getContext('2d')
-  measure.font = font
-  const width = Math.max(1, Math.ceil(measure.measureText(text).width) + 2)
-  const height = size + 3
+export function textWidth(text, scale = 1) {
+  return Math.max(0, text.length * ADVANCE - 1) * scale
+}
 
+function renderText(text, colour, scale) {
   const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
+  canvas.width = Math.max(1, textWidth(text, scale))
+  canvas.height = HEIGHT * scale
   const ctx = canvas.getContext('2d')
-  ctx.font = font
-  ctx.textBaseline = 'top'
   ctx.fillStyle = colour
-  ctx.fillText(text, 1, 1)
 
-  // Snap every pixel to fully on or fully off
-  const image = ctx.getImageData(0, 0, width, height)
-  const data = image.data
-  for (let i = 3; i < data.length; i += 4) data[i] = data[i] > 100 ? 255 : 0
-  ctx.putImageData(image, 0, 0)
+  for (let i = 0; i < text.length; i++) {
+    const glyph = GLYPHS[text[i]] ?? GLYPHS['?']
+    const left = i * ADVANCE * scale
+    for (let row = 0; row < HEIGHT; row++) {
+      const line = glyph[row]
+      for (let col = 0; col < 5; col++) {
+        if (line[col] === '#') ctx.fillRect(left + col * scale, row * scale, scale, scale)
+      }
+    }
+  }
   return canvas
 }
 
 export function drawPixelText(ctx, text, x, y, colour, { size = 8, align = 'left' } = {}) {
-  const key = `${size}|${colour}|${text}`
+  const upper = String(text).toUpperCase()
+  const scale = size >= 16 ? 2 : 1
+  const key = `${scale}|${colour}|${upper}`
   let image = cache.get(key)
   if (!image) {
     if (cache.size > MAX_CACHE) cache.clear()
-    image = renderText(text, colour, size)
+    image = renderText(upper, colour, scale)
     cache.set(key, image)
   }
   let left = x
   if (align === 'right') left = x - image.width
-  else if (align === 'center') left = Math.round(x - image.width / 2)
+  else if (align === 'center') left = x - image.width / 2
   ctx.drawImage(image, Math.round(left), Math.round(y))
   return image.width
 }

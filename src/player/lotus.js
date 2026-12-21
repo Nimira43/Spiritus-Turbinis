@@ -63,6 +63,15 @@ export class Lotus {
     return Math.round(Math.abs(this.speed) * MPH_PER_UNIT)
   }
 
+  // Steering-wheel position from -1 (full left) to 1 (full right)
+  get steer() {
+    if (this.swing) {
+      const direction = this.swing.turnsLeft ? -1 : 1
+      return direction * Math.sin(Math.PI * Math.min(1, this.swing.progress * 1.15))
+    }
+    return (this.laneSteer ?? 0) * 0.35
+  }
+
   get reversing() {
     return this.speed < 0
   }
@@ -213,6 +222,8 @@ export class Lotus {
     const effect = Math.min(1, Math.abs(this.speed) / 15)
     const maxShift = LANE_CHANGE_SPEED * effect * dt
     const shift = Math.max(-maxShift, Math.min(maxShift, target - offset))
+    // How hard we're steering across lanes, -1 (left) to 1 (right), for the steering wheel
+    this.laneSteer = maxShift > 0 ? -shift / (LANE_CHANGE_SPEED * dt) : 0
 
     return {
       x: this.x + d.dx * this.speed * dt + left.x * shift,

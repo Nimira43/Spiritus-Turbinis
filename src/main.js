@@ -70,6 +70,9 @@ window.addEventListener('keydown', (event) => {
     view.toggleLabels()
   } else if (key === 'v') {
     state.mode = state.mode === 'chase' ? 'debug' : 'chase'
+  } else if (key === 'i') {
+    // Inside the car (cockpit) or behind it
+    chaseView.toggleCockpit()
   } else if (key === 'c') {
     view.toggleFollow()
   } else if (key === 'h') {
