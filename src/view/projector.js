@@ -39,6 +39,13 @@ function clipNear(points) {
   return result
 }
 
+// Project a single world point; null if it's behind the near plane
+export function projectPoint(cam, wx, wy, wz) {
+  const p = toCamera(cam, wx, wy, wz)
+  if (p.z < NEAR) return null
+  return { ...project(cam, p), depth: p.z }
+}
+
 function project(cam, p) {
   return {
     x: cam.centreX + (cam.focal * p.r) / p.z,

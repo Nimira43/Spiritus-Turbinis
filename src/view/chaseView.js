@@ -3,7 +3,7 @@
 // Everything is drawn at the Spectrum's own resolution (256x192) and then scaled up
 // by a whole number, so every pixel stays hard-edged.
 
-import { makeCamera, drawPolygon, tracePolygon, depthOf } from './projector.js'
+import { makeCamera, drawPolygon, tracePolygon, depthOf, projectPoint } from './projector.js'
 import { CityScene } from './cityScene.js'
 import { CHASE_PALETTE as PAL } from './chasePalette.js'
 import { drawPixelText } from './pixelText.js'
@@ -59,7 +59,10 @@ export class ChaseView {
 
   setGame(game) {
     this.game = game
-    if (!this.scene || this.scene.city !== game.city) this.scene = new CityScene(game.city)
+    if (!this.scene || this.scene.city !== game.city) {
+      this.scene = new CityScene(game.city)
+      this.scene.addStreetFurniture(game.pedestrians)
+    }
     this.cameraBack = CAMERA_BACK
   }
 
@@ -144,26 +147,58 @@ export class ChaseView {
     }
     g.fillStyle = PAL.roadMarkings
     g.fill()
+    g.beginPath()
+    for (const quad of scene.zebraStripes) {
+      if (inRange(quad.cx, quad.cy, MARKING_DISTANCE + 60, 10)) tracePolygon(g, cam, quad.points)
+    }
+    g.fillStyle = PAL.zebraStripe
+    g.fill()
 
     // Everything standing up, drawn far to near
     const items = []
 
+    const buildings = []
     for (const box of scene.buildings) {
       const distance = boxDistance(cam, box)
       if (distance < DRAW_DISTANCE && boxInFront(cam, box)) {
+        buildings.push({ box, distance })
         items.push({ distance, draw: () => this.#drawBuilding(cam, box, distance) })
       }
     }
+
+    // Small things beside buildings (pedestrians, posts, garages) get their place in the
+    // drawing order from a line of sight, not just distance; see sortKeyFor below
+    const keyFor = (x, y, distance) => sortKeyFor(cam, x, y, distance, buildings)
+
     for (const box of scene.garages) {
       const distance = boxDistance(cam, box)
       if (distance < DRAW_DISTANCE && boxInFront(cam, box)) {
-        items.push({ distance, draw: () => drawBox(g, cam, box, 0, box.height, PAL.garage, PAL.edge) })
+        const cx = (box.minX + box.maxX) / 2
+        const cy = (box.minY + box.maxY) / 2
+        items.push({
+          distance: keyFor(cx, cy, distance),
+          draw: () => drawBox(g, cam, box, 0, box.height, PAL.garage, PAL.edge)
+        })
       }
     }
     for (const post of scene.lightPosts) {
       const distance = Math.hypot(post.x - cam.x, post.y - cam.y)
       if (distance < DRAW_DISTANCE && depthOf(cam, post.x, post.y) > 1) {
-        items.push({ distance, draw: () => this.#drawLightPost(cam, post, traffic.time) })
+        items.push({ distance: keyFor(post.x, post.y, distance), draw: () => this.#drawLightPost(cam, post, traffic.time) })
+      }
+    }
+    for (const post of scene.posts) {
+      const distance = Math.hypot(post.x - cam.x, post.y - cam.y)
+      if (distance < DRAW_DISTANCE * 0.75 && depthOf(cam, post.x, post.y) > 1) {
+        items.push({ distance: keyFor(post.x, post.y, distance), draw: () => this.#drawPost(cam, post) })
+      }
+    }
+    const { pedestrians } = this.game
+    for (const person of pedestrians.people) {
+      const pose = pedestrians.pose(person)
+      const distance = Math.hypot(pose.x - cam.x, pose.y - cam.y)
+      if (distance < DRAW_DISTANCE * 0.6 && depthOf(cam, pose.x, pose.y) > 1) {
+        items.push({ distance: keyFor(pose.x, pose.y, distance), draw: () => this.#drawPedestrian(cam, pose, person) })
       }
     }
     for (const car of traffic.cars) {
@@ -238,6 +273,43 @@ export class ChaseView {
     g.fill()
   }
 
+  #drawPost(cam, post) {
+    for (const part of post.parts) {
+      const box = { minX: post.x - part.half, maxX: post.x + part.half, minY: post.y - part.half, maxY: post.y + part.half }
+      drawBox(this.g, cam, box, part.z0, part.z1, part.colour, null)
+    }
+  }
+
+  // Pedestrians are flat figures that always face the camera, with legs that step as they walk
+  #drawPedestrian(cam, pose, person) {
+    const { g } = this
+    const feet = projectPoint(cam, pose.x, pose.y, 0)
+    if (!feet) return
+    const scale = cam.focal / feet.depth // screen pixels per world unit
+    const px = (units) => Math.max(1, Math.round(units * scale))
+    const yAt = (z) => Math.round(feet.y - z * scale)
+    const x = Math.round(feet.x)
+
+    const walking = person.state !== 'waiting'
+    const stride = walking ? Math.sin(person.phase * 2.2) * 0.35 : 0
+
+    // Legs
+    g.fillStyle = person.legs
+    const legW = px(0.45)
+    for (const [side, lift] of [
+      [-1, Math.max(0, stride)],
+      [1, Math.max(0, -stride)]
+    ]) {
+      const left = side < 0 ? x - legW : x
+      g.fillRect(left, yAt(2.0), legW, Math.max(1, yAt(lift) - yAt(2.0)))
+    }
+    // Body and head
+    g.fillStyle = person.clothes
+    g.fillRect(x - px(0.65), yAt(3.5), px(1.3), Math.max(1, yAt(2.0) - yAt(3.5)))
+    g.fillStyle = person.skin
+    g.fillRect(x - px(0.33), yAt(4.3), px(0.66), Math.max(1, yAt(3.6) - yAt(4.3)))
+  }
+
   #drawLightPost(cam, post, time) {
     const { g } = this
     const state = lightState(post.light, time)
@@ -252,7 +324,7 @@ export class ChaseView {
 
   #drawDashboard() {
     const { g } = this
-    const { lotus, roadMap, stats, message, city, traffic } = this.game
+    const { lotus, roadMap, message, city, traffic } = this.game
     const D = PAL.dashboard
     const top = VIEW_H
 
@@ -285,8 +357,8 @@ export class ChaseView {
     drawPixelText(g, lotus.swing ? '-' : lotus.heading, 150, top + 6, D.value, { size: 16, align: 'center' })
     drawPixelText(g, 'LANE', 93, top + 22, D.label)
     drawPixelText(g, lotus.laneSide === 1 ? 'NEAR' : 'OFF', 162, top + 22, D.value, { align: 'right' })
-    drawPixelText(g, 'HITS', 93, top + 31, D.label)
-    drawPixelText(g, String(stats.kerbHits + stats.carsHit), 162, top + 31, D.value, { align: 'right' })
+    drawPixelText(g, 'PENALTY', 93, top + 31, D.label)
+    drawPixelText(g, String(this.game.penalty), 162, top + 31, D.value, { align: 'right' })
 
     // Location and clock
     panel(172, 80)
@@ -344,6 +416,52 @@ export class ChaseView {
 }
 
 // --- helpers ----------------------------------------------------------------
+
+// Draw-order key for a small object standing at (x, y). Items are drawn from the largest
+// key down. A building's key is the distance to its nearest point, which for a long wall
+// beside the road can be much less than the distance to a pedestrian walking in front of
+// it, so distance alone would paint the wall over them. Instead, look along the line of
+// sight: buildings the line passes through before reaching the object hide it (draw the
+// object first), and buildings it reaches only beyond the object are behind it (draw
+// those first).
+function sortKeyFor(cam, x, y, distance, buildings) {
+  const dx = x - cam.x
+  const dy = y - cam.y
+  let nearestOccluder = -Infinity
+  let nearestBehind = Infinity
+
+  for (const { box, distance: key } of buildings) {
+    const t = rayEntry(cam.x, cam.y, dx, dy, box)
+    if (t === Infinity) continue
+    if (t < 1) nearestOccluder = Math.max(nearestOccluder, key)
+    else nearestBehind = Math.min(nearestBehind, key)
+  }
+
+  if (nearestOccluder > -Infinity) return nearestOccluder + 0.001
+  return Math.min(distance, nearestBehind - 0.001)
+}
+
+// Where a ray from (ox, oy) along (dx, dy) first enters a box, as a multiple of (dx, dy);
+// Infinity if it misses. 1 is the object itself.
+function rayEntry(ox, oy, dx, dy, box) {
+  let tMin = 0
+  let tMax = Infinity
+  for (const [o, d, min, max] of [
+    [ox, dx, box.minX, box.maxX],
+    [oy, dy, box.minY, box.maxY]
+  ]) {
+    if (Math.abs(d) < 1e-9) {
+      if (o < min || o > max) return Infinity
+      continue
+    }
+    const t1 = (min - o) / d
+    const t2 = (max - o) / d
+    tMin = Math.max(tMin, Math.min(t1, t2))
+    tMax = Math.min(tMax, Math.max(t1, t2))
+    if (tMax < tMin) return Infinity
+  }
+  return tMin
+}
 
 function boxDistance(cam, box) {
   const dx = Math.max(box.minX - cam.x, 0, cam.x - box.maxX)

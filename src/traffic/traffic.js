@@ -14,6 +14,7 @@ import {
   directionBetween,
   axisOf
 } from '../city/geometry.js'
+import { ZEBRA_HALF_WIDTH } from '../pedestrians/pedestrians.js'
 
 export const CAR_LENGTH = 11
 export const CAR_WIDTH = 6
@@ -104,6 +105,7 @@ export class Traffic {
     this.time = 0
     this.unjams = 0
     this.player = null // the Lotus's position, so traffic can stop for it
+    this.zebrasByEdge = new Map() // set by the game: edge index → zebra crossing
     this.#index()
     this.setCount(count)
   }
@@ -322,6 +324,16 @@ export class Traffic {
     return ahead - CAR_LENGTH - GAP
   }
 
+  // How far this car can go before the edge of a busy zebra crossing (Infinity if none)
+  #zebraGap(car) {
+    const zebra = this.zebrasByEdge.get(car.edge.index)
+    if (!zebra || !zebra.busy) return Infinity
+    const front = car.s + CAR_LENGTH / 2
+    const crossingStart = CELL / 2 - ZEBRA_HALF_WIDTH - 1
+    if (front > crossingStart + 1.5) return Infinity // already on it: carry on over
+    return crossingStart - front
+  }
+
   #playerInJunction(node) {
     if (!this.player) return false
     const centre = nodePosition(this.grid, node)
@@ -392,6 +404,10 @@ export class Traffic {
     const playerGap = this.#playerAhead(car)
     obstacle = Math.min(obstacle, playerGap)
 
+    // Stop for anyone on a zebra crossing (unless we're already on it)
+    const zebraGap = this.#zebraGap(car)
+    obstacle = Math.min(obstacle, zebraGap)
+
     let allowed = car.committed
     if (!car.committed && distanceToLine < LOOK_AHEAD) {
       allowed = this.#mayEnter(car, distanceToLine)
@@ -412,6 +428,8 @@ export class Traffic {
     this.#accelerate(car, target, dt)
     const startS = car.s
     car.s += car.speed * dt
+
+    if (zebraGap < Infinity) car.s = Math.min(car.s, startS + Math.max(0, zebraGap))
 
     // Never drive into the Lotus, even if it cuts in sharply
     if (playerGap < Infinity) {

@@ -1,8 +1,6 @@
 # Spiritus Turbinis
 
-## by Nick Rabone
-
-A faithful recreation of Turbo Esprit (Durell, 1986, ZX Spectrum), built with Vite and vanilla JavaScript on Canvas 2D.
+A faithful(ish) recreation of Turbo Esprit (Durell, 1986, ZX Spectrum), built with Vite and vanilla JavaScript on Canvas 2D.
 
 *Spiritus Turbinis*, "spirit of the whirlwind", is Turbo Esprit translated back into Latin.
 
@@ -87,7 +85,13 @@ Civilian cars are black, as in the original; only the smugglers will be coloured
 - **Queues.** Cars keep their distance, slow for corners and turn round at dead ends.
 - **Gridlock breaker.** A car stuck for 30 seconds is quietly replaced. In testing this never triggered.
 
-Headless test, 5 simulated minutes for each of the four cities from three seeds: no gridlocks and no overlapping cars. About 1% of junction crossings are amber-gamblers who committed on amber, but crossing traffic still waits for them.
+### Pedestrians
+
+"Give pedestrians the right of way at crossings." (The original's manual.)
+
+- **Pavements:** people walk them all round the city, turning corners, round dead ends, and round junctions where a road is missing. They only step into the road on a zebra crossing.
+- **Zebra crossings:** about a third of road segments have one, marked with Belisha beacons on both kerbs. Pedestrians wait at the kerb for a gap: no moving car close by and nothing sitting on the crossing. Once they're on it, traffic stops for them. Lamp posts line the kerbs.
+- **Penalties** (provisional): knocking someone down 100, driving over a crossing someone's on 25, hitting a car 50, jumping a red 20, hitting the kerb 10. The penalty shows in both views.
 
 ### The four cities
 
@@ -119,6 +123,8 @@ src/
     generator.js           Builds and validates a city from a seed
     streetGrid.js          Junctions, roads, one-way rules, connectivity checks
     trafficLights.js       Light timing
+  pedestrians/
+    pedestrians.js         Pavement network, zebra crossings, people walking and crossing
     cityNames.js           Invented town names
     geometry.js            World units, lanes, drive-on-the-left
     roadMap.js             Is this point on the road? Which junction/street?

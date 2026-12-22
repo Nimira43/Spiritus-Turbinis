@@ -19,7 +19,7 @@ const MAX_WHEEL_TURN = 1.6 // radians at full lock
 const VIEW_NAMES = { N: 'NORTH VIEW', E: 'EAST VIEW', S: 'SOUTH VIEW', W: 'WEST VIEW' }
 
 export function drawCockpit(g, game, wheelTurn) {
-  const { lotus, stats, message, traffic } = game
+  const { lotus, message, traffic } = game
 
   drawFrame(g)
   drawDash(g)
@@ -45,7 +45,7 @@ export function drawCockpit(g, game, wheelTurn) {
   // Bottom strip
   g.fillStyle = '#000000'
   g.fillRect(0, COCKPIT_VIEW_BOTTOM, 256, 192 - COCKPIT_VIEW_BOTTOM)
-  const penalty = stats.carsHit * 50 + stats.redsRun * 20 + stats.kerbHits * 10
+  const penalty = game.penalty
   drawPixelText(g, `PENALTY ${pad(penalty)}   SCORE ${pad(0)}`, 128, 176, C.penalty, { align: 'center' })
 
   const active = message && message.until > traffic.time

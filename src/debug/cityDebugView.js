@@ -144,7 +144,9 @@ export class CityDebugView {
     this.#drawDeadEnds(layout, at)
     this.#drawGarages(layout, at)
     this.#drawLights(layout, at, time)
+    this.#drawZebras(layout)
     this.#drawTraffic(layout)
+    this.#drawPedestrians(layout)
     this.#drawLotus(layout)
     const hovered = this.#drawHover(layout, at)
 
@@ -370,6 +372,38 @@ export class CityDebugView {
     }
   }
 
+  #drawZebras(layout) {
+    if (!this.game) return
+    const { ctx } = this
+    const scale = layout.cell / CELL
+    for (const zebra of this.game.pedestrians.zebras) {
+      const { px, py } = this.#toScreen(layout, zebra)
+      const along = 6 * scale
+      const across = 28 * scale
+      ctx.fillStyle = zebra.busy ? SPECTRUM.brightYellow : SPECTRUM.brightWhite
+      if (zebra.axis === 'h') ctx.fillRect(px - along / 2, py - across / 2, along, across)
+      else ctx.fillRect(px - across / 2, py - along / 2, across, along)
+      ctx.strokeStyle = SPECTRUM.black
+      ctx.lineWidth = 1
+      if (zebra.axis === 'h') ctx.strokeRect(px - along / 2, py - across / 2, along, across)
+      else ctx.strokeRect(px - across / 2, py - along / 2, across, along)
+    }
+  }
+
+  #drawPedestrians(layout) {
+    if (!this.game) return
+    const { ctx } = this
+    const { pedestrians } = this.game
+    const radius = Math.max(1.5, (layout.cell / CELL) * 1.2)
+    for (const person of pedestrians.people) {
+      const { px, py } = this.#toScreen(layout, pedestrians.pose(person))
+      ctx.fillStyle = person.state === 'walk' ? SPECTRUM.brightMagenta : SPECTRUM.brightCyan
+      ctx.beginPath()
+      ctx.arc(px, py, radius, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+
   #drawLotus(layout) {
     if (!this.game) return
     const { ctx } = this
@@ -482,7 +516,8 @@ export class CityDebugView {
       ctx.fillText(
         `LOTUS  ${String(lotus.mph).padStart(3)} MPH  ${gear.padEnd(8)}  HEADING ${lotus.heading}  ` +
           `ON ${roadMap.describe(lotus.x, lotus.y)}  LANE ${lane}    ` +
-          `KERB HITS ${stats.kerbHits}  CARS HIT ${stats.carsHit}  RED LIGHTS RUN ${stats.redsRun}`,
+          `KERB ${stats.kerbHits}  CARS ${stats.carsHit}  REDS ${stats.redsRun}  ` +
+          `PEDESTRIANS ${stats.pedestriansHit}  CROSSINGS ${stats.zebrasIgnored}  PENALTY ${this.game.penalty}`,
         16,
         top + line * 5
       )

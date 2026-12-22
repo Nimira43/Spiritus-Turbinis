@@ -112,3 +112,6 @@ function frame(now) {
 
 showCity(0)
 requestAnimationFrame(frame)
+
+// Handy in the browser console when debugging: spiritus.game.lotus, spiritus.game.pedestrians...
+window.spiritus = state

@@ -65,6 +65,11 @@ export const CHASE_PALETTE = {
   lightOff: SPECTRUM.black,
   signals: { green: SPECTRUM.brightGreen, amber: SPECTRUM.brightYellow, red: SPECTRUM.brightRed },
   garage: SPECTRUM.brightYellow,
+  zebraStripe: '#fafafa',
+  beaconPole: '#e8e8e8',
+  beaconGlobe: '#ff9a10',
+  lampPost: '#6a6a6e',
+  lampHead: '#f4f0d8',
   border: SPECTRUM.black,
   dashboard: {
     background: SPECTRUM.black,
