@@ -28,7 +28,8 @@ const CRUISE_MAX = 58
 const TURN_SPEED = 22
 const UTURN_SPEED = 10
 const LOOK_AHEAD = 70
-const STUCK_LIMIT = 30 // seconds; a car stuck this long is quietly replaced (gridlock breaker)
+const STUCK_LIMIT = 30 // seconds; a civilian stuck this long is quietly replaced (gridlock breaker)
+const PARKED_OFFSET = 13 // parked cars pull right in to the kerb, clear of the lane
 
 const LEFT_TURN = { N: 'W', W: 'S', S: 'E', E: 'N' }
 const RIGHT_TURN = { N: 'E', E: 'S', S: 'W', W: 'N' }
@@ -106,6 +107,8 @@ export class Traffic {
     this.unjams = 0
     this.player = null // the Lotus's position, so traffic can stop for it
     this.zebrasByEdge = new Map() // set by the game: edge index → zebra crossing
+    this.events = [] // { type: 'arrived' | 'parked', car } for the mission to act on
+    this.distanceTables = new Map()
     this.#index()
     this.setCount(count)
   }
@@ -114,11 +117,117 @@ export class Traffic {
     return this.cars.length
   }
 
+  get civilianCount() {
+    return this.cars.filter((car) => car.role === 'civilian').length
+  }
+
+  // Civilian traffic only: smugglers come and go with the mission
   setCount(count) {
     const target = Math.max(0, count)
-    while (this.cars.length > target) this.cars.pop()
+    while (this.civilianCount > target) {
+      const index = this.cars.findLastIndex((car) => car.role === 'civilian')
+      this.cars.splice(index, 1)
+    }
     let tries = 0
-    while (this.cars.length < target && tries++ < target * 30) this.#spawn()
+    while (this.civilianCount < target && tries++ < target * 30) this.#spawn()
+    this.#index()
+  }
+
+  // Bring a special car into the city at an entrance. Returns the car, or null if the
+  // entrance road is busy right now (try again next frame).
+  addAtEntrance(entry, spec) {
+    const node = entry.node
+    const exits = this.grid.exits(node)
+    if (!exits.length) return null
+    const to = this.rng.pick(exits)
+    const dir = directionBetween(this.grid, node, to)
+    const { x, y } = this.grid.nodeXY(node)
+    const edge = this.grid.roadAt(x, y, dir)
+    const s = CLEARANCE + CAR_LENGTH / 2 + 1
+    const lane = 0
+
+    this.#index()
+    const queue = this.lanes.get(laneKey(edge.index, to, lane)) ?? []
+    if (queue.some((other) => Math.abs(other.s - s) < CAR_LENGTH + GAP * 2)) return null
+    if ((this.inJunction.get(node) ?? []).length) return null
+
+    const car = this.#makeCar({ edge, from: node, to, lane, s, ...spec })
+    this.cars.push(car)
+    this.#index()
+    return car
+  }
+
+  #makeCar({ edge, from, to, lane, s, role = 'civilian', cruise, ...extra }) {
+    const car = {
+      id: this.nextId++,
+      role,
+      edge,
+      from,
+      to,
+      dir: directionBetween(this.grid, from, to),
+      lane,
+      s,
+      speed: 0,
+      cruise: cruise ?? CRUISE_MIN + this.rng.next() * (CRUISE_MAX - CRUISE_MIN),
+      state: 'road',
+      turn: null,
+      plan: null,
+      committed: false,
+      waiting: 0,
+      stuckFor: 0,
+      goal: null, // node to drive to
+      goalEdge: null, // or a parking place: { from, to, s }
+      ignoreLights: false,
+      panic: false, // fleeing: random turns instead of the best route
+      ...extra
+    }
+    car.plan = this.#planNext(car)
+    return car
+  }
+
+  // Send a car somewhere: a node, or a parking place on a road
+  setGoal(car, { node = null, park = null } = {}) {
+    car.goal = node
+    car.goalEdge = park
+    // Re-plan the next junction now (unless it's already committed to it)
+    if (car.state === 'road' && !car.committed) car.plan = this.#planNext(car)
+  }
+
+  // Pull in to the kerb and stop, out of the traffic lane
+  park(car) {
+    const pose = this.pose(car)
+    const left = car.state === 'road' ? leftOf(car.dir) : { x: -Math.sin(pose.angle), y: Math.cos(pose.angle) }
+    const shift = car.state === 'road' ? PARKED_OFFSET - laneOffset(car.lane) : 0
+    car.parkedAt = { edge: car.edge, from: car.from, to: car.to, dir: car.dir, s: car.s }
+    car.parkedPose = { x: pose.x + left.x * shift, y: pose.y + left.y * shift, angle: pose.angle }
+    if (car.state === 'junction') {
+      // Stopped mid-junction (a surrender): stay exactly where it is
+      car.parkedAt = null
+      car.parkedPose = pose
+    }
+    car.state = 'parked'
+    car.speed = 0
+    car.committed = false
+    car.turn = null
+  }
+
+  // Pull out from the kerb back into the lane. False if the lane isn't clear yet.
+  unpark(car) {
+    const at = car.parkedAt
+    if (!at) return false
+    this.#index()
+    const queue = this.lanes.get(laneKey(at.edge.index, at.to, 0)) ?? []
+    if (queue.some((other) => Math.abs(other.s - at.s) < CAR_LENGTH + GAP * 2)) return false
+    Object.assign(car, { edge: at.edge, from: at.from, to: at.to, dir: at.dir, s: at.s, lane: 0 })
+    car.state = 'road'
+    car.parkedPose = null
+    car.plan = this.#planNext(car)
+    this.#index()
+    return true
+  }
+
+  remove(car) {
+    this.cars = this.cars.filter((other) => other !== car)
     this.#index()
   }
 
@@ -128,13 +237,13 @@ export class Traffic {
 
     for (const car of this.cars) {
       if (car.state === 'road') this.#updateOnRoad(car, dt)
-      else this.#updateInJunction(car, dt)
+      else if (car.state === 'junction') this.#updateInJunction(car, dt)
     }
 
-    // Gridlock breaker: very rare, but a car that hasn't moved for ages is replaced
-    const stuck = this.cars.filter((car) => car.stuckFor > STUCK_LIMIT)
+    // Gridlock breaker: very rare, but a civilian that hasn't moved for ages is replaced
+    const stuck = this.cars.filter((car) => car.role === 'civilian' && car.stuckFor > STUCK_LIMIT)
     if (stuck.length) {
-      this.cars = this.cars.filter((car) => car.stuckFor <= STUCK_LIMIT)
+      this.cars = this.cars.filter((car) => !stuck.includes(car))
       this.#index()
       stuck.forEach(() => this.#spawn())
       this.unjams += stuck.length
@@ -143,6 +252,7 @@ export class Traffic {
 
   // Where a car is and which way it's pointing, in world units
   pose(car) {
+    if (car.state === 'parked') return car.parkedPose
     if (car.state === 'junction') {
       const { p0, p1, p2, length, t } = car.turn
       const u = Math.min(1, t / length)
@@ -172,7 +282,7 @@ export class Traffic {
       if (car.state === 'road') {
         pushTo(this.lanes, this.#laneKeyOf(car), car)
         if (car.committed) pushTo(this.committed, car.to, car)
-      } else {
+      } else if (car.state === 'junction') {
         pushTo(this.inJunction, car.turn.node, car)
       }
     }
@@ -209,31 +319,34 @@ export class Traffic {
       if (this.#nearPlayer(start.x + d.dx * s, start.y + d.dy * s)) return false
     }
 
-    const car = {
-      id: this.nextId++,
-      edge,
-      from,
-      to,
-      dir: directionBetween(this.grid, from, to),
-      lane,
-      s,
-      speed: 0,
-      cruise: CRUISE_MIN + this.rng.next() * (CRUISE_MAX - CRUISE_MIN),
-      state: 'road',
-      turn: null,
-      plan: null,
-      committed: false,
-      waiting: 0,
-      stuckFor: 0
-    }
-    car.plan = this.#planNext(car)
+    const car = this.#makeCar({ edge, from, to, lane, s })
     this.cars.push(car)
     pushTo(this.lanes, this.#laneKeyOf(car), car)
     this.lanes.get(this.#laneKeyOf(car)).sort((a, b) => a.s - b.s)
     return true
   }
 
-  // Decide what to do at the junction ahead: mostly straight on, sometimes turn
+  // Road distance (in segments, obeying one-way streets) from every junction to a target
+  #distancesTo(target) {
+    let table = this.distanceTables.get(target)
+    if (table) return table
+    table = new Map([[target, 0]])
+    const queue = [target]
+    while (queue.length) {
+      const id = queue.shift()
+      for (const previous of this.grid.entrances(id)) {
+        if (!table.has(previous)) {
+          table.set(previous, table.get(id) + 1)
+          queue.push(previous)
+        }
+      }
+    }
+    this.distanceTables.set(target, table)
+    return table
+  }
+
+  // Decide what to do at the junction ahead. Civilians wander (mostly straight on);
+  // a car with somewhere to be takes the shortest legal route, unless it's panicking.
   #planNext(car) {
     const node = car.to
     let options = this.grid.exits(node).filter((id) => id !== car.from)
@@ -245,13 +358,38 @@ export class Traffic {
       return { id, dir, kind, weight: kind === 'straight' ? 2 : 1 }
     })
 
-    let roll = this.rng.next() * choices.reduce((sum, choice) => sum + choice.weight, 0)
-    let choice = choices[0]
-    for (const option of choices) {
-      roll -= option.weight
-      if (roll <= 0) {
-        choice = option
-        break
+    let choice = null
+    const target = car.goalEdge ? car.goalEdge.from : car.goal
+    if (target !== null && target !== undefined && !car.panic) {
+      if (car.goalEdge && node === car.goalEdge.from) {
+        choice = choices.find((c) => c.id === car.goalEdge.to) ?? null
+        // Arrived from the far end of the very road we want: a smuggler will U-turn for it
+        if (!choice && car.goalEdge.to === car.from && this.grid.exits(node).includes(car.from)) {
+          choice = { id: car.from, dir: directionBetween(this.grid, node, car.from), kind: 'uturn' }
+        }
+      }
+      if (!choice && node !== target) {
+        const distances = this.#distancesTo(target)
+        let best = Infinity
+        for (const option of this.rng.shuffle(choices)) {
+          const distance = distances.get(option.id) ?? Infinity
+          if (distance < best) {
+            best = distance
+            choice = option
+          }
+        }
+      }
+    }
+
+    if (!choice) {
+      let roll = this.rng.next() * choices.reduce((sum, option) => sum + option.weight, 0)
+      choice = choices[0]
+      for (const option of choices) {
+        roll -= option.weight
+        if (roll <= 0) {
+          choice = option
+          break
+        }
       }
     }
 
@@ -352,7 +490,7 @@ export class Traffic {
     const node = car.to
     const light = this.lightsByNode.get(node)
 
-    if (light) {
+    if (light && !car.ignoreLights) {
       const state = lightState(light, this.time)
       const signal = axisOf(car.dir) === 'ns' ? state.ns : state.ew
       if (signal === 'red') return false
@@ -408,6 +546,12 @@ export class Traffic {
     const zebraGap = this.#zebraGap(car)
     obstacle = Math.min(obstacle, zebraGap)
 
+    // Brake gently to a stop at a parking place
+    const parkingSpot = car.goalEdge
+    if (parkingSpot && car.edge.index === parkingSpot.edge && car.to === parkingSpot.to) {
+      obstacle = Math.min(obstacle, parkingSpot.s - car.s + 0.6)
+    }
+
     let allowed = car.committed
     if (!car.committed && distanceToLine < LOOK_AHEAD) {
       allowed = this.#mayEnter(car, distanceToLine)
@@ -441,6 +585,15 @@ export class Traffic {
     if (leader) car.s = Math.min(car.s, leader.s - CAR_LENGTH - 0.5)
     if (!allowed) car.s = Math.min(car.s, lineS - 0.5)
 
+    // Reached a parking place: pull in
+    const park = car.goalEdge
+    if (park && car.edge.index === park.edge && car.to === park.to && car.s >= park.s) {
+      this.park(car)
+      car.goalEdge = null
+      this.events.push({ type: 'parked', car })
+      return
+    }
+
     if (car.s >= lineS) {
       const overflow = car.s - lineS
       car.turn = this.#makeTurn(car)
@@ -450,6 +603,7 @@ export class Traffic {
       removeFrom(this.lanes.get(this.#laneKeyOf(car)), car)
       removeFrom(this.committed.get(car.to), car)
       pushTo(this.inJunction, car.to, car)
+      if (car.goal === car.to) this.events.push({ type: 'arrived', car, node: car.to })
     }
   }
 

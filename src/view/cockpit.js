@@ -46,7 +46,7 @@ export function drawCockpit(g, game, wheelTurn) {
   g.fillStyle = '#000000'
   g.fillRect(0, COCKPIT_VIEW_BOTTOM, 256, 192 - COCKPIT_VIEW_BOTTOM)
   const penalty = game.penalty
-  drawPixelText(g, `PENALTY ${pad(penalty)}   SCORE ${pad(0)}`, 128, 176, C.penalty, { align: 'center' })
+  drawPixelText(g, `PENALTY ${pad(penalty)}   SCORE ${pad(game.score)}`, 128, 176, C.penalty, { align: 'center' })
 
   const active = message && message.until > traffic.time
   const line = active ? message.text : lotus.swing ? 'TURNING' : VIEW_NAMES[lotus.heading]

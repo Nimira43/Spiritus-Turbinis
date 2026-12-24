@@ -70,6 +70,9 @@ window.addEventListener('keydown', (event) => {
     view.toggleLabels()
   } else if (key === 'v') {
     state.mode = state.mode === 'chase' ? 'debug' : 'chase'
+  } else if (key === 'm') {
+    // The map, as in the original (the game carries on while you look)
+    chaseView.toggleMap()
   } else if (key === 'i') {
     // Inside the car (cockpit) or behind it
     chaseView.toggleCockpit()

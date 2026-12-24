@@ -39,24 +39,47 @@ export class Lotus {
     this.reset()
   }
 
-  // Start just inside the west entrance (or whichever comes first), facing into the city
+  // As in the original, start near the centre: on a road two junctions out, facing inwards
   reset() {
-    const entry = this.city.entries.find((e) => e.dir === 'W') ?? this.city.entries[0]
-    const { x, y } = this.city.grid.nodeXY(entry.node)
-    const heading = DIRECTIONS[entry.dir].opposite
-    const out = DIRECTIONS[entry.dir]
-    const left = leftOf(heading)
+    const start = this.#startingPlace()
+    const left = leftOf(start.heading)
 
-    this.heading = heading
-    this.angle = angleOf(heading)
+    this.heading = start.heading
+    this.angle = angleOf(start.heading)
     this.laneSide = 1 // +1 near side (left), -1 offside (right)
-    this.x = x * CELL + out.dx * CELL * 0.5 + left.x * LANE_OFFSET
-    this.y = y * CELL + out.dy * CELL * 0.5 + left.y * LANE_OFFSET
+    this.x = start.x + left.x * LANE_OFFSET
+    this.y = start.y + left.y * LANE_OFFSET
     this.speed = 0
     this.standstillHeld = 0
     this.swing = null
     this.touching = null // what we're currently pressed against: 'kerb' | 'car' | null
     this.clearFor = HIT_DEBOUNCE
+    this.disabledFor = 0 // "Lotus incapacitated": no control while this counts down
+  }
+
+  #startingPlace() {
+    const { grid, centre } = this.city
+    const distances = grid.distancesFrom(centre)
+    for (const [node, distance] of distances) {
+      if (distance !== 2) continue
+      for (const road of grid.roadsFrom(node)) {
+        if (distances.get(road.id) !== 1 || !grid.exits(node).includes(road.id)) continue
+        const a = grid.nodeXY(node)
+        const d = DIRECTIONS[road.dir]
+        return { x: a.x * CELL + d.dx * CELL * 0.3, y: a.y * CELL + d.dy * CELL * 0.3, heading: road.dir }
+      }
+    }
+    // Fallback: just inside an entrance
+    const entry = this.city.entries[0]
+    const { x, y } = grid.nodeXY(entry.node)
+    const out = DIRECTIONS[entry.dir]
+    return { x: x * CELL + out.dx * CELL * 0.5, y: y * CELL + out.dy * CELL * 0.5, heading: out.opposite }
+  }
+
+  // Shot by a hit car: the car swerves towards one side and you lose control for a moment
+  incapacitate(seconds, side) {
+    this.disabledFor = seconds
+    this.laneSide = side * 1.9 // beyond the lane: straight for the kerb unless it wears off in time
   }
 
   get mph() {
@@ -83,6 +106,11 @@ export class Lotus {
   // Returns any new bump this step: { kind: 'kerb' | 'car', car? } or null.
   // `blocked(rect)` is supplied by the game and says what (if anything) a pose would hit.
   update(dt, input, blocked) {
+    if (this.disabledFor > 0) {
+      this.disabledFor -= dt
+      input = { accelerate: false, brake: false, swingLeft: false, swingRight: false, laneLeft: false, laneRight: false }
+      if (this.disabledFor <= 0) this.laneSide = this.laneSide > 0 ? 1 : -1
+    }
     this.#updateSpeed(dt, input)
 
     if (!this.swing) {

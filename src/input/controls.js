@@ -1,4 +1,5 @@
-// The original's keys: Q accelerate, A brake/reverse, O left, P right, Space fire.
+// The original's keys: Q accelerate, A brake/reverse, O left, P right, and fire
+// (Space, or K as in the original's manual).
 // Cursor keys work too, for comfort.
 //
 // Space + O/P swings the car round; O/P alone changes lane. The combination is decided
@@ -9,7 +10,7 @@ const BINDINGS = {
   brake: ['a', 'arrowdown'],
   left: ['o', 'arrowleft'],
   right: ['p', 'arrowright'],
-  fire: [' ']
+  fire: [' ', 'k']
 }
 
 const KEY_TO_ACTION = new Map(

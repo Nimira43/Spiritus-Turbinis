@@ -32,6 +32,8 @@ The game boots straight into the chase view: the street seen from behind the Lot
 | A | Brake. Hold at a standstill to engage reverse |
 | O / P | Change lane left / right (only while moving) |
 | Hold Space + O / P | Swing round 90 degrees left / right |
+| Space or K (tap) | Fire |
+| M | Map |
 | Enter | Restart the Lotus at the city entrance |
 
 Cursor keys also work for Q/A/O/P.
@@ -85,6 +87,28 @@ Civilian cars are black, as in the original; only the smugglers will be coloured
 - **Queues.** Cars keep their distance, slow for corners and turn round at dead ends.
 - **Gridlock breaker.** A car stuck for 30 seconds is quietly replaced. In testing this never triggered.
 
+### The smugglers (from the original's manual)
+
+- **The operation:** a red armoured supply car arrives ("ARMOURED CAR SEEN ON E:9") and circles the centre. Four blue delivery cars come in one at a time ("DRUG CAR SEEN ON ...") and park near the centre. The armoured car pulls in beside each one ("DRUGS EXCHANGED"), then the delivery car runs for its own hideout ("DRUG CAR IN HIDING"). After the fourth pickup the armoured car runs for the city edge ("ARMOURED CAR RUNNING" / "ARMOURED CAR ESCAPED"). Smugglers ignore traffic lights, and will U-turn to reach their meeting place.
+- **Stopping them:**
+  - Bump them from behind at speed: more than four bumps and they surrender. It doesn't count from the front or while they're stuck in a queue.
+  - Chase a fleeing car into a dead end and it surrenders.
+  - Shoot them with Space or K (the original's fire key). Shooting stops anything but the armoured car, but scores far less than a capture.
+- **Timing:**
+  - Stop a delivery car before its pickup and it scores less.
+  - Stop the armoured car early and no more deliveries come.
+  - Drive past a delivery car waiting for its pickup and it drives off, so watch from a distance.
+  - Fleeing cars panic when you're close and start taking random turns, which is how they end up in dead ends.
+- **Hit cars:** magenta and very fast, they hunt you down. If one passes on your right: "BANG!". If it hits, "LOTUS INCAPACITATED" and you swerve for the kerb.
+- **Scores** (provisional):
+  - Delivery car caught after pickup 1000, before 300; shot after pickup 250, before 75.
+  - Armoured car caught after the last pickup 5000, early 1500.
+  - Hit car caught 600, shot 400.
+  - Shooting an innocent car is a 50 penalty.
+- **Next consignment:** when the operation's over you get a summary, and a new one starts 12 seconds later.
+- **The map (M):** shows the streets, garages as petrol pumps, four-dot traffic lights, one-way arrows, and flashing circles for you and the smugglers. The game keeps running while you look.
+- **Start:** you begin near the centre, as in the original.
+
 ### Pedestrians
 
 "Give pedestrians the right of way at crossings." (The original's manual.)
@@ -123,6 +147,8 @@ src/
     generator.js           Builds and validates a city from a seed
     streetGrid.js          Junctions, roads, one-way rules, connectivity checks
     trafficLights.js       Light timing
+  mission/
+    mission.js             The smuggling operation, hit cars, surrenders and scoring
   pedestrians/
     pedestrians.js         Pavement network, zebra crossings, people walking and crossing
     cityNames.js           Invented town names
@@ -133,6 +159,7 @@ src/
     traffic.js             Civilian traffic: lanes, lights, give way, queues, turns
   view/
     chaseView.js           The chase view and dashboard, drawn at 256x192
+    mapView.js             The map screen (M)
     cockpit.js             The cockpit overlay: dash, dials, lamps, wheel
     vehicleModels.js       Vehicle shapes as side profiles; traffic mix
     vehicleRenderer.js     Draws a vehicle model: cull, sort, shade
@@ -150,6 +177,6 @@ src/
 2. ~~Traffic AI and lights, watched from above~~
 3. ~~The Lotus, driven top-down with the original controls~~
 4. ~~The chase view~~
-5. The smugglers: delivery cars, armoured car, hit cars, hideouts, HQ messages
+5. ~~The smugglers: delivery cars, armoured car, hit cars, hideouts, HQ messages~~
 6. Fuel, damage, garages, scoring, the map screen
 7. The loading sequence (type LOAD ""), title screen with Continue / New, sound

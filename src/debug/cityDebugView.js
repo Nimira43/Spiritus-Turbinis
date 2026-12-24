@@ -357,8 +357,9 @@ export class CityDebugView {
       ctx.save()
       ctx.translate(px, py)
       ctx.rotate(pose.angle)
-      // Innocent cars are black, as in the original
-      ctx.fillStyle = SPECTRUM.black
+      // Innocent cars are black, as in the original; smugglers are coloured
+      const roleColours = { delivery: SPECTRUM.brightBlue, armoured: SPECTRUM.brightRed, hit: SPECTRUM.brightMagenta }
+      ctx.fillStyle = car.wreck ? '#555555' : roleColours[car.role] ?? SPECTRUM.black
       ctx.fillRect(-length / 2, -width / 2, length, width)
       // A sliver of windscreen so you can see which way it's facing
       ctx.fillStyle = SPECTRUM.blue

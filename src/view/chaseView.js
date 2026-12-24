@@ -10,6 +10,7 @@ import { drawPixelText } from './pixelText.js'
 import { drawVehicle } from './vehicleRenderer.js'
 import { trafficModelFor } from './vehicleModels.js'
 import { drawCockpit, COCKPIT_VIEW_BOTTOM } from './cockpit.js'
+import { drawMap } from './mapView.js'
 import { lightState } from '../city/trafficLights.js'
 import { CAR_LENGTH, CAR_WIDTH } from '../traffic/traffic.js'
 import { LOTUS_LENGTH, LOTUS_WIDTH } from '../player/lotus.js'
@@ -49,6 +50,7 @@ export class ChaseView {
     this.scene = null
     this.cameraBack = CAMERA_BACK
     this.cockpit = false // false: behind the car (default); true: driver's seat
+    this.showMap = false
     this.wheelTurn = 0
   }
 
@@ -66,9 +68,15 @@ export class ChaseView {
     this.cameraBack = CAMERA_BACK
   }
 
+  toggleMap() {
+    this.showMap = !this.showMap
+  }
+
   render() {
     if (!this.game) return
-    if (this.cockpit) {
+    if (this.showMap) {
+      drawMap(this.g, this.game, this.game.traffic.time)
+    } else if (this.cockpit) {
       // Ease the wheel towards where the car is steering
       this.wheelTurn += (this.game.lotus.steer - this.wheelTurn) * 0.3
       this.#drawStreet(this.#cockpitCamera(), COCKPIT_VIEW_BOTTOM, COCKPIT_HORIZON, false)
@@ -205,8 +213,9 @@ export class ChaseView {
       const pose = traffic.pose(car)
       const distance = Math.hypot(pose.x - cam.x, pose.y - cam.y)
       if (distance < DRAW_DISTANCE && depthOf(cam, pose.x, pose.y) > -CAR_LENGTH) {
-        const model = trafficModelFor(car.id)
-        items.push({ distance, draw: () => drawVehicle(g, cam, pose, model, TRAFFIC_SIZE, PAL.traffic) })
+        const model = car.model ?? trafficModelFor(car.id)
+        const style = car.wreck ? PAL.wreck : car.role === 'civilian' ? PAL.traffic : PAL[car.role]
+        items.push({ distance, draw: () => drawVehicle(g, cam, pose, model, TRAFFIC_SIZE, style) })
       }
     }
     if (showLotus) {
@@ -218,6 +227,20 @@ export class ChaseView {
 
     items.sort((a, b) => b.distance - a.distance)
     for (const item of items) item.draw()
+
+    // Bullets: short bright tracers
+    g.strokeStyle = PAL.bullet
+    g.lineWidth = 1
+    for (const bullet of this.game.bullets) {
+      if (bullet.px === undefined) continue
+      const head = projectPoint(cam, bullet.x, bullet.y, 2.2)
+      const tail = projectPoint(cam, bullet.px, bullet.py, 2.2)
+      if (!head || !tail) continue
+      g.beginPath()
+      g.moveTo(Math.round(tail.x) + 0.5, Math.round(tail.y) + 0.5)
+      g.lineTo(Math.round(head.x) + 0.5, Math.round(head.y) + 0.5)
+      g.stroke()
+    }
 
     g.restore()
   }
@@ -355,8 +378,8 @@ export class ChaseView {
     panel(88, 80)
     drawPixelText(g, 'HEADING', 93, top + 7, D.label)
     drawPixelText(g, lotus.swing ? '-' : lotus.heading, 150, top + 6, D.value, { size: 16, align: 'center' })
-    drawPixelText(g, 'LANE', 93, top + 22, D.label)
-    drawPixelText(g, lotus.laneSide === 1 ? 'NEAR' : 'OFF', 162, top + 22, D.value, { align: 'right' })
+    drawPixelText(g, 'SCORE', 93, top + 22, D.label)
+    drawPixelText(g, String(this.game.score), 162, top + 22, D.value, { align: 'right' })
     drawPixelText(g, 'PENALTY', 93, top + 31, D.label)
     drawPixelText(g, String(this.game.penalty), 162, top + 31, D.value, { align: 'right' })
 

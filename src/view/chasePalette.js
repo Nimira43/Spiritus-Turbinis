@@ -36,6 +36,52 @@ export const CHASE_PALETTE = {
     plateFront: '#e8e8e8',
     reversing: '#ffffff'
   },
+  // The smugglers: blue delivery cars, the red armoured car, magenta hit cars
+  delivery: {
+    body: '#2c46b8',
+    glass: '#a9b8c4',
+    outline: '#18244a',
+    tyre: '#0c0c0c',
+    tail: '#e02020',
+    head: '#f4f0c8',
+    plateRear: '#e8c020',
+    plateFront: '#e8e8e8',
+    reversing: '#ffffff'
+  },
+  armoured: {
+    body: '#b82424',
+    glass: '#2a2a2e',
+    outline: '#4a1010',
+    tyre: '#0c0c0c',
+    tail: '#ff4040',
+    head: '#f4f0c8',
+    plateRear: '#e8c020',
+    plateFront: '#e8e8e8',
+    reversing: '#ffffff'
+  },
+  hit: {
+    body: '#b024b0',
+    glass: '#2a2a2e',
+    outline: '#4a104a',
+    tyre: '#0c0c0c',
+    tail: '#e02020',
+    head: '#f4f0c8',
+    plateRear: '#e8c020',
+    plateFront: '#e8e8e8',
+    reversing: '#ffffff'
+  },
+  wreck: {
+    body: '#3a3a3a',
+    glass: '#1a1a1a',
+    outline: '#1a1a1a',
+    tyre: '#0c0c0c',
+    tail: '#5a2020',
+    head: '#6a6a60',
+    plateRear: '#6a6030',
+    plateFront: '#6a6a6a',
+    reversing: '#6a6a6a'
+  },
+  bullet: '#ffff60',
   lotus: {
     body: '#f0f0f0',
     glass: '#1c1c1e',

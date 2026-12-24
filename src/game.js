@@ -9,11 +9,23 @@ import { axisOf } from './city/geometry.js'
 import { CAR_LENGTH, CAR_WIDTH } from './traffic/traffic.js'
 import { Pedestrians, PEDESTRIAN_SIZE, ZEBRA_HALF_WIDTH } from './pedestrians/pedestrians.js'
 import { ROAD_WIDTH } from './city/geometry.js'
+import { Mission } from './mission/mission.js'
+
+const BULLET_SPEED = 420
+const BULLET_LIFE = 0.5
+const FIRE_COOLDOWN = 0.3
 
 const PEDESTRIAN_DENSITY = 0.5 // pedestrians per road segment
 
 // Penalty points, provisional until scoring is settled
-const PENALTIES = { carsHit: 50, redsRun: 20, kerbHits: 10, pedestriansHit: 100, zebrasIgnored: 25 }
+const PENALTIES = {
+  carsHit: 50,
+  redsRun: 20,
+  kerbHits: 10,
+  pedestriansHit: 100,
+  zebrasIgnored: 25,
+  innocentsShot: 50
+}
 
 export class Game {
   constructor(city, trafficCount) {
@@ -28,7 +40,11 @@ export class Game {
     this.traffic.setCount(trafficCount)
     this.lightsByNode = new Map(city.lights.map((light) => [light.node, light]))
 
-    this.stats = { kerbHits: 0, carsHit: 0, redsRun: 0, pedestriansHit: 0, zebrasIgnored: 0 }
+    this.stats = { kerbHits: 0, carsHit: 0, redsRun: 0, pedestriansHit: 0, zebrasIgnored: 0, innocentsShot: 0, timesShot: 0 }
+    this.score = 0
+    this.bullets = []
+    this.fireCooldown = 0
+    this.mission = new Mission(this)
     this.zebraIgnored = null // the busy crossing we're currently driving over, if any
     this.lastJunction = null
     this.message = null // { text, until, alert } shown on the dashboard
@@ -43,8 +59,13 @@ export class Game {
   }
 
   update(dt, input) {
+    const speedBefore = this.lotus.speed
     const hit = this.lotus.update(dt, input, (rect) => this.#blocked(rect))
-    if (hit?.kind === 'kerb') {
+    if (hit?.kind === 'car' && hit.car.role !== 'civilian') {
+      // Ramming a smuggler is the job, not a crash
+      this.mission.onBump(hit.car, speedBefore - hit.car.speed)
+      this.lotus.speed = Math.min(speedBefore, hit.car.speed) * 0.6
+    } else if (hit?.kind === 'kerb') {
       this.stats.kerbHits++
       this.say('MIND THE KERB!', { alert: true })
     }
@@ -57,6 +78,71 @@ export class Game {
     this.pedestrians.update(dt, this.traffic, this.lotus)
     this.#checkPedestrians()
     this.traffic.update(dt)
+    this.mission.update(dt)
+
+    this.fireCooldown = Math.max(0, this.fireCooldown - dt)
+    if (input.firePressed && this.fireCooldown === 0 && this.lotus.disabledFor <= 0) this.#fire()
+    this.#updateBullets(dt)
+  }
+
+  #fire() {
+    const { lotus } = this
+    const cos = Math.cos(lotus.angle)
+    const sin = Math.sin(lotus.angle)
+    const muzzle = lotus.rect.length / 2 + 1
+    this.bullets.push({
+      x: lotus.x + cos * muzzle,
+      y: lotus.y + sin * muzzle,
+      vx: cos * (BULLET_SPEED + Math.max(0, lotus.speed)),
+      vy: sin * (BULLET_SPEED + Math.max(0, lotus.speed)),
+      life: BULLET_LIFE
+    })
+    this.fireCooldown = FIRE_COOLDOWN
+  }
+
+  #updateBullets(dt) {
+    const steps = 3
+    for (const bullet of this.bullets) {
+      for (let i = 0; i < steps && bullet.life > 0; i++) {
+        bullet.px = bullet.x
+        bullet.py = bullet.y
+        bullet.x += (bullet.vx * dt) / steps
+        bullet.y += (bullet.vy * dt) / steps
+        if (!this.roadMap.isOnRoad(bullet.x, bullet.y)) bullet.life = 0 // into a wall
+        else this.#bulletHits(bullet)
+      }
+      bullet.life -= dt
+    }
+    this.bullets = this.bullets.filter((bullet) => bullet.life > 0)
+  }
+
+  #bulletHits(bullet) {
+    const point = { x: bullet.x, y: bullet.y, angle: 0, length: 0.6, width: 0.6 }
+    for (const car of this.traffic.cars) {
+      const pose = this.traffic.pose(car)
+      if (Math.abs(pose.x - bullet.x) > 9 || Math.abs(pose.y - bullet.y) > 9) continue
+      if (!rectsOverlap(point, { ...pose, length: CAR_LENGTH, width: CAR_WIDTH })) continue
+      bullet.life = 0
+      if (car.role === 'civilian') {
+        this.stats.innocentsShot++
+        this.say('INNOCENT CAR SHOT!', { alert: true })
+      } else if (car.role === 'armoured') {
+        this.say('ARMOURED CAR - NO EFFECT', { seconds: 1.5 })
+      } else if (!car.resolved) {
+        this.mission.onShot(car)
+      }
+      return
+    }
+    for (const person of this.pedestrians.people) {
+      if (person.state !== 'crossing') continue
+      const pose = this.pedestrians.pose(person)
+      if (Math.hypot(pose.x - bullet.x, pose.y - bullet.y) > PEDESTRIAN_SIZE) continue
+      bullet.life = 0
+      this.pedestrians.knockDown(person, this.lotus)
+      this.stats.pedestriansHit++
+      this.say('PEDESTRIAN SHOT!', { alert: true, seconds: 3 })
+      return
+    }
   }
 
   #checkPedestrians() {
