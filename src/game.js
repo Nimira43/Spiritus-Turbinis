@@ -61,6 +61,7 @@ export class Game {
 
     this.stats = { kerbHits: 0, carsHit: 0, redsRun: 0, pedestriansHit: 0, zebrasIgnored: 0, innocentsShot: 0, timesShot: 0 }
     this.score = 0
+    this.sounds = [] // sound effects for main.js to play: 'shot', 'crash', 'bang', 'chime'...
     this.bullets = []
     this.fireCooldown = 0
     this.mission = new Mission(this)
@@ -104,8 +105,11 @@ export class Game {
     return Object.entries(PENALTIES).reduce((sum, [stat, points]) => sum + this.stats[stat] * points, 0)
   }
 
-  say(text, { seconds = 2, alert = false } = {}) {
+  // Show a message on the dashboard. HQ messages chime, alerts beep; `sound` overrides.
+  say(text, { seconds = 2, alert = false, sound } = {}) {
     this.message = { text, until: this.traffic.time + seconds, alert }
+    const effect = sound !== undefined ? sound : alert ? 'alert' : seconds >= 3 ? 'chime' : null
+    if (effect) this.sounds.push(effect)
   }
 
   update(dt, input) {
@@ -117,11 +121,12 @@ export class Game {
       this.lotus.speed = Math.min(speedBefore, hit.car.speed) * 0.6
     } else if (hit?.kind === 'kerb') {
       this.stats.kerbHits++
-      this.say('MIND THE KERB!', { alert: true })
+      this.say('MIND THE KERB!', { alert: true, sound: 'crash' })
     } else if (hit?.kind === 'car') {
       this.stats.carsHit++
-      this.say('CRASH! INNOCENT CAR HIT', { alert: true })
+      this.say('CRASH! INNOCENT CAR HIT', { alert: true, sound: 'crash' })
     }
+    if (hit?.kind === 'car' && hit.car.role !== 'civilian') this.sounds.push('crash')
     // Hitting something hard at speed wrecks the car
     const crashedHard = hit && (hit.kind === 'kerb' || hit.car.role === 'civilian') && Math.abs(speedBefore) > CRASH_SPEED
     if (crashedHard) this.#loseCar('LOTUS CRASHED')
@@ -233,7 +238,7 @@ export class Game {
     this.carsLeft--
     if (this.carsLeft <= 0) {
       this.over = true
-      this.say('GAME OVER', { seconds: 9999 })
+      this.say('GAME OVER', { seconds: 9999, sound: 'gameOver' })
       return
     }
     this.lotus.reset()
@@ -255,6 +260,7 @@ export class Game {
       life: BULLET_LIFE
     })
     this.fireCooldown = FIRE_COOLDOWN
+    this.sounds.push('shot')
   }
 
   #updateBullets(dt) {
@@ -334,6 +340,67 @@ export class Game {
       this.say('GIVE WAY AT THE CROSSING!', { alert: true })
     }
     this.zebraIgnored = onBusyZebra
+  }
+
+  // "Reset car": put the Lotus back on the nearest bit of road, in the near-side lane,
+  // facing along the street the way it was most nearly pointing. For when a corner
+  // goes wrong and the car is wedged.
+  resetCar() {
+    const { lotus, city } = this
+    if (lotus.dead || this.over) return
+    const { grid } = city
+    let best = null
+
+    for (const edge of grid.edges) {
+      if (!edge.present) continue
+      const a = grid.nodeXY(edge.a)
+      const b = grid.nodeXY(edge.b)
+      const ax = a.x * 100
+      const ay = a.y * 100
+      const bx = b.x * 100
+      const by = b.y * 100
+      // Nearest point on the road's centre line, kept clear of the junctions
+      const t = Math.max(0.25, Math.min(0.75, ((lotus.x - ax) * (bx - ax) + (lotus.y - ay) * (by - ay)) / 10000))
+      const x = ax + (bx - ax) * t
+      const y = ay + (by - ay) * t
+      const distance = Math.hypot(lotus.x - x, lotus.y - y)
+      if (!best || distance < best.distance) best = { edge, x, y, distance }
+    }
+    if (!best) return
+
+    // Which way along the road is closest to how the car was pointing?
+    const along = best.edge.axis === 'h' ? ['E', 'W'] : ['S', 'N']
+    const angles = { E: 0, S: Math.PI / 2, W: Math.PI, N: -Math.PI / 2 }
+    const diff = (dir) => Math.abs(Math.atan2(Math.sin(lotus.angle - angles[dir]), Math.cos(lotus.angle - angles[dir])))
+    const heading = diff(along[0]) <= diff(along[1]) ? along[0] : along[1]
+
+    // Near-side lane, nudged along the road if a car is sitting there
+    const left = { E: [0, -1], W: [0, 1], S: [1, 0], N: [-1, 0] }[heading]
+    const forward = { E: [1, 0], W: [-1, 0], S: [0, 1], N: [0, -1] }[heading]
+    let x = best.x + left[0] * 7
+    let y = best.y + left[1] * 7
+    for (let tries = 0; tries < 6; tries++) {
+      const clear = this.traffic.cars.every((car) => {
+        const pose = this.traffic.pose(car)
+        return Math.hypot(pose.x - x, pose.y - y) > CAR_LENGTH + 2
+      })
+      if (clear) break
+      x += forward[0] * 6
+      y += forward[1] * 6
+    }
+
+    Object.assign(lotus, {
+      x,
+      y,
+      heading,
+      angle: angles[heading],
+      speed: 0,
+      swing: null,
+      laneSide: 1,
+      disabledFor: 0,
+      touching: null
+    })
+    this.say('LOTUS RESET', { seconds: 2, sound: 'chime' })
   }
 
   restartLotus() {

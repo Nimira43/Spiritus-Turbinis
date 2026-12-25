@@ -1,6 +1,6 @@
 // A hand-drawn 5x7 bitmap font for the 256x192 screen, so text is crisp and identical
 // on every machine. Each glyph is 7 rows of 5 pixels; characters advance 6 pixels.
-// `size` 16 (or more) draws at double size, for big numbers like the speed.
+// `size` 16 draws at double size (big numbers like the speed), 24 at triple size (titles).
 
 const GLYPHS = {
   A: ['.###.', '#...#', '#...#', '#####', '#...#', '#...#', '#...#'],
@@ -47,6 +47,8 @@ const GLYPHS = {
   '.': ['.....', '.....', '.....', '.....', '.....', '.##..', '.##..'],
   ',': ['.....', '.....', '.....', '.....', '.##..', '..#..', '.#...'],
   "'": ['..#..', '..#..', '.#...', '.....', '.....', '.....', '.....'],
+  '"': ['.#.#.', '.#.#.', '.#.#.', '.....', '.....', '.....', '.....'],
+  '=': ['.....', '.....', '#####', '.....', '#####', '.....', '.....'],
   '?': ['.###.', '#...#', '....#', '...#.', '..#..', '.....', '..#..'],
   '(': ['...#.', '..#..', '.#...', '.#...', '.#...', '..#..', '...#.'],
   ')': ['.#...', '..#..', '...#.', '...#.', '...#.', '..#..', '.#...'],
@@ -87,7 +89,7 @@ function renderText(text, colour, scale) {
 
 export function drawPixelText(ctx, text, x, y, colour, { size = 8, align = 'left' } = {}) {
   const upper = String(text).toUpperCase()
-  const scale = size >= 16 ? 2 : 1
+  const scale = size >= 24 ? 3 : size >= 16 ? 2 : 1
   const key = `${scale}|${colour}|${upper}`
   let image = cache.get(key)
   if (!image) {

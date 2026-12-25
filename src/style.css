@@ -10,3 +10,26 @@ body {
 #screen {
   display: block;
 }
+
+/* Reset Car: for when a corner goes wrong and the Lotus is wedged */
+#reset-car {
+  position: fixed;
+  right: 14px;
+  bottom: 14px;
+  padding: 6px 12px;
+  font: bold 14px 'Courier New', monospace;
+  letter-spacing: 1px;
+  color: #ffff40;
+  background: #000;
+  border: 2px solid #00d7d7;
+  cursor: pointer;
+}
+
+#reset-car:hover {
+  color: #000;
+  background: #00d7d7;
+}
+
+#reset-car[hidden] {
+  display: none;
+}

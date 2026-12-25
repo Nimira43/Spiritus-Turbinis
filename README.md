@@ -11,59 +11,56 @@ npm install
 npm run dev
 ```
 
-## Current stage: the chase view
+## Playing
 
-The game boots straight into the chase view: the street seen from behind the Lotus, rendered at the Spectrum's own 256x192 and scaled up by a whole number so every pixel stays sharp, with a black border round it. **V** switches to the top-down debug view and back.
+1. **Start-up:** the Spectrum's copyright screen, then type `LOAD ""` and press Enter. J gives LOAD in one key press, as on the real keyboard; type anything else and you get "C NONSENSE IN BASIC". The tape then loads: red/cyan pilot stripes, the blue/yellow flicker of data, the picture arriving a pixel-row at a time in the Spectrum's own order, then the colours washing in. Space or Enter skips the load; Escape skips the whole start-up.
+2. **Title screen:** press 1-4 to play one of your four cities (they're kept between visits), N for four brand-new ones (asks Y/N first), I to choose the view, S for sound.
+3. **In the city:** catch the smugglers (see below). Escape goes back to the title; so does Enter after GAME OVER.
 
-- **3D city:** buildings with windows (one block per square of roads, merging where roads are missing, plus a ring of buildings round the city's edge), road surface with centre-line dashes, garages, and traffic-light posts on the near-side corners showing the live signal.
-- **Cockpit view (I):** the original's driver's-seat view as an option. It has windscreen pillars, a cyan dash with a rev counter and speedometer, warning lamps, a steering wheel that turns as you swing round and change lanes, the PENALTY / SCORE line, and a compass view ("NORTH VIEW") that becomes the message line when something happens. Penalty is provisional for now: 50 per car hit, 20 per red light, 10 per kerb.
-- **Cars:** each vehicle is built from side profiles extruded across its width (`src/view/vehicleModels.js`), so it has a sloping bonnet, raked windscreen, roofline, wheels, glass, lights and number plates (yellow at the back, white at the front). Every face is sorted, back-face culled and shaded by which way it points. Civilian traffic stays all black, as in the original, but comes in saloons, hatchbacks, estates and vans. The player drives a low white wedge.
-- **Camera:** sits behind the Lotus and turns with it through swings, pulling in so it never ends up inside a building on a tight corner.
-- **Dashboard:** speed (MPH/REV) with a bar, heading, lane, hits, location, clock, and a message strip ("CRASH! INNOCENT CAR HIT", "MIND THE KERB!", "RED LIGHT JUMPED!").
-- **Colours:** all chase-view colours live in `src/view/chasePalette.js`, ready to tune to match the original.
-- **Text:** a hand-drawn 5x7 bitmap font (`src/view/pixelText.js`), identical and crisp on every machine.
-- **Screen:** fills the window with a thin border. Scaling is "sharp": a whole-number nearest-neighbour blow-up, then only the small remaining step smoothed, so pixels stay even and hard-edged at any window size. Press F11 for full screen.
-
-### Driving (the original's controls)
+### Controls (the original's)
 
 | Key | Action |
 | --- | --- |
 | Q | Accelerate |
 | A | Brake. Hold at a standstill to engage reverse |
 | O / P | Change lane left / right (only while moving) |
-| Hold Space + O / P | Swing round 90 degrees left / right |
+| Hold Space + O / P | Swing round 90 degrees left / right: corners and three-point turns |
 | Space or K (tap) | Fire |
-| M | Map |
-| Enter | After GAME OVER: new game. Otherwise (debug): put the Lotus back at the start |
+| M | Map (the game carries on while you look) |
+| I | Behind-the-car view / cockpit view |
+| R, or the Reset Car button | Put the Lotus back on the nearest road, in a lane, facing along the street |
+| H | Hold (pause) |
+| S | Sound on/off |
+| Escape | Back to the title screen |
 
-Cursor keys also work for Q/A/O/P.
+Cursor keys also work for Q/A/O/P. Press F11 for full screen.
 
-- **Stuck mid-swing?** A blocked swing can still move straight along the car's current angle, so backing up and going again always gets you out. Swinging the other way mid-swing (Space + the opposite key) turns you back to where you started.
-- **Swinging round** is how you take corners and do three-point turns: brake into reverse, swing, then go forward and swing again. A swing turns the car a fixed amount per distance travelled, so it only turns while moving and always draws the same tight arc at low speed. Above about 52 mph the arc widens sharply, so brake for corners or meet the kerb.
+- **Swinging round** turns the car a fixed amount per distance travelled, so it only turns while moving and always draws the same tight arc at low speed. Above about 52 mph the arc widens sharply, so brake for corners or meet the kerb. A blocked swing can still creep straight along the car's current angle, and swinging the other way mid-swing turns you back. If a corner still goes wrong, Reset Car.
 - **Lanes:** any road has two lanes for you, so you can overtake on the wrong side.
 - **Hits:** the Lotus stops dead against kerbs and cars. Grinding against the same thing counts once.
 - **Traffic** stops behind you, won't enter a junction you're in, and never spawns on top of you.
-- The panel shows speed, heading, the street you're on, your lane, kerb hits, cars hit and red lights run.
 
-Each of the four cities is built from a single seed, so the same seed always rebuilds the same city, street for street. Only the four seeds are saved (in localStorage), which is all Continue needs. New rolls four fresh seeds.
+### The views
 
-### Debug controls
+The street is drawn at the Spectrum's own 256x192 and scaled up "sharp" to fill the window with a thin border: a whole-number nearest-neighbour blow-up, then only the small remaining step smoothed.
 
-| Key | Action |
-| --- | --- |
-| 1-4 | Show city 1-4 |
-| I | Behind-the-car view / cockpit view |
-| V | Chase view / top-down debug view |
-| C | Debug view camera: follow the Lotus / whole city |
-| R | Reroll just this city (new seed, saved) |
-| N | Generate four new cities (asks Y/N first) |
-| L | Toggle street labels |
-| H | Hold (pause) / resume. Lights freeze too |
-| F | Fast-forward x4 |
-| + / - | Add / remove 10 cars |
-| Click a car | Track it: heading, next move, lane, speed, waiting |
+- **Behind the car (default):** the camera turns with the Lotus through swings and pulls in so it never ends up inside a building on a tight corner. The dashboard shows speed, heading, score, penalty, cars left, location, and fuel and temperature bars, with a message strip.
+- **Cockpit (I):** the original's driver's-seat view. It has windscreen pillars, a cyan dash with a rev counter and speedometer, fuel and temperature gauges and warning lamps, a steering wheel that turns as you swing and change lanes, the PENALTY / SCORE line, and a compass view ("NORTH VIEW") that becomes the message line.
+- **3D city:** buildings with windows (merging where roads are missing, plus a ring round the city's edge), road markings, zebra crossings with Belisha beacons, lamp posts, garages, and traffic lights on the near-side corners showing the live signal. Small things beside buildings (cars, pedestrians, posts) are drawn in line-of-sight order, so they hide behind corners but never vanish into the wall they're beside.
+- **Cars:** built from side profiles extruded across their width (`src/view/vehicleModels.js`), with wheels, glass, lights and plates, sorted, culled and shaded. Civilian traffic is all black, as in the original: saloons, hatchbacks, estates and vans.
+- **Colours** live in `src/view/chasePalette.js`. **Text** is a hand-drawn 5x7 bitmap font (`src/view/pixelText.js`).
 
-Hover over a junction to see its name, number of roads, legal exits and any landmarks.
+### Sound
+
+All generated in the browser, beeper-style, with no sound files. You get an engine note that follows the revs (and misfires with a fault), gunfire, the hit men's BANG!, crashes, chimes for HQ messages, beeps for alerts, the game-over tune, and the tape-loading tones. S toggles it.
+
+### Debug view (V)
+
+A top-down view of the city and everything in it. C switches the camera between following the Lotus and the whole city, and L toggles street labels. Click a car to track it; hover over a junction to see its details. Type `spiritus` in the browser console to poke at the running game.
+
+### The cities
+
+Each of the four cities is built from a single seed, so the same seed always rebuilds the same city, street for street. Only the four seeds are saved (in localStorage), which is all Continue needs; New rolls four fresh seeds.
 
 ### What the generator guarantees
 
@@ -140,7 +137,13 @@ Tuning values are in `src/city/cityConfig.js`.
 
 ```
 src/
-  main.js                  Boot, game loop and debug keys
+  main.js                  Start-up, title, game loop and keys
+  screens/
+    intro.js               Copyright screen, LOAD "", the tape load
+    loadingPicture.js      The loading picture, with Spectrum colour clash
+    title.js               Title screen: choose a city, new cities, options
+  audio/
+    sound.js               Beeper-style sound, generated in the browser
   game.js                  One city in play: Lotus + traffic + the rules between them
   core/
     palette.js             ZX Spectrum colours
@@ -167,6 +170,7 @@ src/
     traffic.js             Civilian traffic: lanes, lights, give way, queues, turns
   view/
     chaseView.js           The chase view and dashboard, drawn at 256x192
+    presentScreen.js       Puts the 256x192 screen in the window, sharp, with its border
     mapView.js             The map screen (M)
     cockpit.js             The cockpit overlay: dash, dials, lamps, wheel
     vehicleModels.js       Vehicle shapes as side profiles; traffic mix
@@ -181,10 +185,13 @@ src/
 
 ## Roadmap
 
+All seven stages are done.
+
+
 1. ~~City generator with debug view~~
 2. ~~Traffic AI and lights, watched from above~~
 3. ~~The Lotus, driven top-down with the original controls~~
 4. ~~The chase view~~
 5. ~~The smugglers: delivery cars, armoured car, hit cars, hideouts, HQ messages~~
 6. ~~Fuel, damage, garages, scoring, the map screen~~
-7. The loading sequence (type LOAD ""), title screen with Continue / New, sound
+7. ~~The loading sequence (type LOAD ""), title screen with Continue / New, sound~~

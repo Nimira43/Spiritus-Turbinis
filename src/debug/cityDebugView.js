@@ -526,12 +526,12 @@ export class CityDebugView {
 
     ctx.fillStyle = SPECTRUM.cyan
     ctx.fillText(
-      'DRIVE: Q ACCELERATE   A BRAKE (HOLD TO REVERSE)   O/P CHANGE LANE   HOLD SPACE + O/P SWING ROUND   ENTER RESTART',
+      'DRIVE: Q ACCELERATE   A BRAKE (HOLD TO REVERSE)   O/P CHANGE LANE   HOLD SPACE + O/P SWING ROUND   SPACE FIRE',
       16,
       top + line * 6
     )
     ctx.fillText(
-      'DEBUG: 1-4 CITY   R REROLL   N NEW CITIES   C CAMERA   L LABELS   H HOLD   F FAST   + / - TRAFFIC',
+      'DEBUG VIEW: V BACK TO THE GAME   C CAMERA   L LABELS   H HOLD   R RESET CAR   M MAP (IN GAME)',
       16,
       top + line * 7
     )

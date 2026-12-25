@@ -477,7 +477,7 @@ export class Mission {
     const right = -dx * Math.sin(lotus.angle) + dy * Math.cos(lotus.angle)
     if (right > 4 && right < 22 && Math.abs(along) < 9) {
       car.shotCooldown = 7
-      this.game.say('BANG!', { seconds: 1.5, alert: true })
+      this.game.say('BANG!', { seconds: 1.5, alert: true, sound: 'bang' })
       if (this.rng.chance(0.55)) {
         this.game.lotus.incapacitate(1.6, this.rng.chance(0.5) ? 1 : -1)
         this.game.stats.timesShot++

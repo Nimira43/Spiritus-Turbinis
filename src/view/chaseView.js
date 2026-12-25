@@ -11,6 +11,7 @@ import { drawVehicle } from './vehicleRenderer.js'
 import { trafficModelFor } from './vehicleModels.js'
 import { drawCockpit, COCKPIT_VIEW_BOTTOM } from './cockpit.js'
 import { drawMap } from './mapView.js'
+import { presentScreen } from './presentScreen.js'
 import { lightState } from '../city/trafficLights.js'
 import { CAR_LENGTH, CAR_WIDTH } from '../traffic/traffic.js'
 import { LOTUS_LENGTH, LOTUS_WIDTH } from '../player/lotus.js'
@@ -214,9 +215,12 @@ export class ChaseView {
       const pose = traffic.pose(car)
       const distance = Math.hypot(pose.x - cam.x, pose.y - cam.y)
       if (distance < DRAW_DISTANCE && depthOf(cam, pose.x, pose.y) > -CAR_LENGTH) {
+        // Cars round a corner must hide behind the corner building, but cars beside a
+        // long wall must not vanish into it: same line-of-sight ordering as pedestrians
+        const key = depthOf(cam, pose.x, pose.y) > 1 ? keyFor(pose.x, pose.y, distance) : distance
         const model = car.model ?? trafficModelFor(car.id)
         const style = car.wreck ? PAL.wreck : car.role === 'civilian' ? PAL.traffic : PAL[car.role]
-        items.push({ distance, draw: () => drawVehicle(g, cam, pose, model, TRAFFIC_SIZE, style) })
+        items.push({ distance: key, draw: () => drawVehicle(g, cam, pose, model, TRAFFIC_SIZE, style) })
       }
     }
     if (showLotus) {
@@ -431,40 +435,7 @@ export class ChaseView {
   // --- onto the real screen -----------------------------------------------
 
   #present() {
-    const { ctx, canvas } = this
-    ctx.setTransform(1, 0, 0, 1, 0, 0)
-    ctx.fillStyle = PAL.border
-    ctx.fillRect(0, 0, canvas.width, canvas.height)
-
-    // Fill the window, leaving a thin Spectrum-style border
-    const border = Math.round(Math.min(canvas.width, canvas.height) * 0.025)
-    const scale = Math.min((canvas.width - border * 2) / SCREEN_W, (canvas.height - border * 2) / SCREEN_H)
-    const w = Math.round(SCREEN_W * scale)
-    const h = Math.round(SCREEN_H * scale)
-    const x = Math.floor((canvas.width - w) / 2)
-    const y = Math.floor((canvas.height - h) / 2)
-
-    // "Sharp" scaling: blow the pixels up by the largest whole number with no smoothing,
-    // then do only the small remaining step smoothly. Every pixel stays the same size
-    // and hard-edged, with none of the uneven columns a fractional nearest-neighbour gives.
-    const whole = Math.max(1, Math.floor(scale))
-    if (whole === scale) {
-      ctx.imageSmoothingEnabled = false
-      ctx.drawImage(this.screen, x, y, w, h)
-      return
-    }
-    if (!this.upscaled || this.upscaled.width !== SCREEN_W * whole) {
-      this.upscaled = document.createElement('canvas')
-      this.upscaled.width = SCREEN_W * whole
-      this.upscaled.height = SCREEN_H * whole
-    }
-    const up = this.upscaled.getContext('2d')
-    up.imageSmoothingEnabled = false
-    up.drawImage(this.screen, 0, 0, this.upscaled.width, this.upscaled.height)
-
-    ctx.imageSmoothingEnabled = true
-    ctx.imageSmoothingQuality = 'high'
-    ctx.drawImage(this.upscaled, x, y, w, h)
+    presentScreen(this.ctx, this.canvas, this.screen, PAL.border)
   }
 }
 

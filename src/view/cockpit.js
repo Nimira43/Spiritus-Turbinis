@@ -70,7 +70,7 @@ function pad(value) {
 }
 
 // A pretend rev counter: revs climb through each of five gears as speed builds
-function revFraction(speed) {
+export function revFraction(speed) {
   const gears = [0, 35, 70, 105, 145, 210]
   for (let i = 1; i < gears.length; i++) {
     if (speed <= gears[i]) {
