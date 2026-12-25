@@ -55,6 +55,18 @@ export class Lotus {
     this.touching = null // what we're currently pressed against: 'kerb' | 'car' | null
     this.clearFor = HIT_DEBOUNCE
     this.disabledFor = 0 // "Lotus incapacitated": no control while this counts down
+
+    // The car's condition (managed by the game, see game.js)
+    this.fuel = 1 // 0 = E, 1 = F
+    this.temperature = 0.3 // 0 = C, 1 = H
+    this.engine = 'ok' // 'ok' | 'fault' | 'seized'
+    this.power = 1 // engine power; misfiring cuts it
+    this.dead = false // crashed, seized or out of fuel: waiting to be replaced
+  }
+
+  // Can the engine drive the wheels right now?
+  get running() {
+    return !this.dead && this.fuel > 0 && this.engine !== 'seized'
   }
 
   #startingPlace() {
@@ -106,6 +118,9 @@ export class Lotus {
   // Returns any new bump this step: { kind: 'kerb' | 'car', car? } or null.
   // `blocked(rect)` is supplied by the game and says what (if anything) a pose would hit.
   update(dt, input, blocked) {
+    const neutral = { accelerate: false, brake: false, swingLeft: false, swingRight: false, laneLeft: false, laneRight: false }
+    if (this.dead) input = neutral
+    else if (!this.running) input = { ...input, accelerate: false }
     if (this.disabledFor > 0) {
       this.disabledFor -= dt
       input = { accelerate: false, brake: false, swingLeft: false, swingRight: false, laneLeft: false, laneRight: false }
@@ -168,15 +183,16 @@ export class Lotus {
     if (input.accelerate) {
       this.standstillHeld = 0
       // Accelerating while reversing brakes first
-      this.speed = this.speed < 0 ? Math.min(0, this.speed + BRAKE * dt) : Math.min(MAX_SPEED, this.speed + ACCEL * dt)
+      this.speed =
+        this.speed < 0 ? Math.min(0, this.speed + BRAKE * dt) : Math.min(MAX_SPEED, this.speed + ACCEL * this.power * dt)
     } else if (input.brake) {
       if (this.speed > 0) {
         this.speed = Math.max(0, this.speed - BRAKE * dt)
         this.standstillHeld = 0
       } else if (this.speed === 0 && this.standstillHeld < REVERSE_DELAY) {
         this.standstillHeld += dt
-      } else {
-        this.speed = Math.max(-MAX_REVERSE, this.speed - REVERSE_ACCEL * dt)
+      } else if (this.running) {
+        this.speed = Math.max(-MAX_REVERSE, this.speed - REVERSE_ACCEL * this.power * dt)
       }
     } else {
       this.standstillHeld = 0

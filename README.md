@@ -34,7 +34,7 @@ The game boots straight into the chase view: the street seen from behind the Lot
 | Hold Space + O / P | Swing round 90 degrees left / right |
 | Space or K (tap) | Fire |
 | M | Map |
-| Enter | Restart the Lotus at the city entrance |
+| Enter | After GAME OVER: new game. Otherwise (debug): put the Lotus back at the start |
 
 Cursor keys also work for Q/A/O/P.
 
@@ -109,6 +109,14 @@ Civilian cars are black, as in the original; only the smugglers will be coloured
 - **The map (M):** shows the streets, garages as petrol pumps, four-dot traffic lights, one-way arrows, and flashing circles for you and the smugglers. The game keeps running while you look.
 - **Start:** you begin near the centre, as in the original.
 
+### The car: fuel, engine and four Lotus cars (from the original's manual)
+
+- **Four Lotus cars per game.** A crashed car (hitting the kerb or a car at over about 98 mph), a seized engine, or an empty tank loses one, and a replacement arrives after a moment ("NEW LOTUS - 3 CARS LEFT", "LAST LOTUS!"). Lose the fourth and it's GAME OVER: press Enter for a new game.
+- **Fuel, E to F.** Burns faster the harder you drive: about 6 minutes at 50 mph, under 2½ flat out. "FUEL LOW", then "OUT OF FUEL", and once you roll to a stop the car is abandoned.
+- **Garages.** Stop beside the petrol pumps (in the lane on the garage's side) to refuel slowly ("REFUELLING", "TANK FULL"). Stay 3 seconds to fix an engine fault ("ENGINE REPAIRED").
+- **Engine.** A hit car's bullet can cause an "ENGINE FAULT": the engine misfires (less power, the odd cut-out) and the temperature climbs from C to H. Next comes "ENGINE OVER-HEATING", then "ENGINE SEIZED". Driving gently buys time to reach a garage.
+- **Gauges.** In the cockpit: a FUEL (E-F) and TEMP (C-H) gauge in each side panel, lamps for low fuel, hits, engine fault and reverse/drive, and little Lotus shapes for the cars left. Behind the car: FUEL and TEMP bars, plus SCORE, PENALTY and CARS.
+
 ### Pedestrians
 
 "Give pedestrians the right of way at crossings." (The original's manual.)
@@ -178,5 +186,5 @@ src/
 3. ~~The Lotus, driven top-down with the original controls~~
 4. ~~The chase view~~
 5. ~~The smugglers: delivery cars, armoured car, hit cars, hideouts, HQ messages~~
-6. Fuel, damage, garages, scoring, the map screen
+6. ~~Fuel, damage, garages, scoring, the map screen~~
 7. The loading sequence (type LOAD ""), title screen with Continue / New, sound

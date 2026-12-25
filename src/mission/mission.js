@@ -115,6 +115,10 @@ export class Mission {
     if (this.armouredPending) this.#trySpawnArmoured()
     if (this.time >= this.nextDeliveryAt) this.#trySpawnDelivery()
     if (this.time >= this.nextHitCarAt) this.#trySpawnHitCar()
+    if (this.faultPending !== undefined && this.time >= this.faultPending) {
+      this.faultPending = undefined
+      game.engineFault()
+    }
 
     for (const event of traffic.events.splice(0)) this.#onTrafficEvent(event)
 
@@ -478,6 +482,7 @@ export class Mission {
         this.game.lotus.incapacitate(1.6, this.rng.chance(0.5) ? 1 : -1)
         this.game.stats.timesShot++
         this.game.say('LOTUS INCAPACITATED', { seconds: 3, alert: true })
+        if (this.rng.chance(0.6)) this.faultPending = this.time + 2 // "a stray bullet can cause engine fault"
       }
     }
   }

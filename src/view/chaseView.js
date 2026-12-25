@@ -85,6 +85,7 @@ export class ChaseView {
       this.#drawStreet(this.#chaseCamera(), VIEW_H, HORIZON, true)
       this.#drawDashboard()
     }
+    if (this.game.over && !this.showMap) this.#drawGameOver()
     this.#present()
   }
 
@@ -374,28 +375,57 @@ export class ChaseView {
     g.fillStyle = lotus.mph > 100 ? D.barHigh : D.bar
     g.fillRect(9, top + 36, Math.round(70 * fraction), 4)
 
-    // Heading and lane
+    // Heading, score, penalty and cars left
     panel(88, 80)
-    drawPixelText(g, 'HEADING', 93, top + 7, D.label)
-    drawPixelText(g, lotus.swing ? '-' : lotus.heading, 150, top + 6, D.value, { size: 16, align: 'center' })
-    drawPixelText(g, 'SCORE', 93, top + 22, D.label)
-    drawPixelText(g, String(this.game.score), 162, top + 22, D.value, { align: 'right' })
-    drawPixelText(g, 'PENALTY', 93, top + 31, D.label)
-    drawPixelText(g, String(this.game.penalty), 162, top + 31, D.value, { align: 'right' })
+    const rows = [top + 7, top + 16, top + 25, top + 34]
+    drawPixelText(g, 'HEADING', 93, rows[0], D.label)
+    drawPixelText(g, lotus.swing ? '-' : lotus.heading, 162, rows[0], D.value, { align: 'right' })
+    drawPixelText(g, 'SCORE', 93, rows[1], D.label)
+    drawPixelText(g, String(this.game.score), 162, rows[1], D.value, { align: 'right' })
+    drawPixelText(g, 'PENALTY', 93, rows[2], D.label)
+    drawPixelText(g, String(this.game.penalty), 162, rows[2], D.value, { align: 'right' })
+    drawPixelText(g, 'CARS', 93, rows[3], D.label)
+    drawPixelText(g, String(this.game.carsLeft), 162, rows[3], D.value, { align: 'right' })
 
-    // Location and clock
+    // Location, fuel and temperature
     panel(172, 80)
-    drawPixelText(g, 'LOCATION', 177, top + 7, D.label)
+    drawPixelText(g, 'LOCATION', 177, rows[0], D.label)
     const where = roadMap.describe(lotus.x, lotus.y).replace('JUNCTION ', '')
-    drawPixelText(g, where, 177, top + 17, D.value)
-    drawPixelText(g, 'TIME', 177, top + 31, D.label)
-    drawPixelText(g, formatClock(traffic.time), 247, top + 31, D.value, { align: 'right' })
+    drawPixelText(g, where, 177, rows[1], D.value)
+    const flash = Math.floor(traffic.time * 4) % 2 === 0
+    const gauge = (label, y, fraction, colour) => {
+      drawPixelText(g, label, 177, y, D.label)
+      g.fillStyle = D.frame
+      g.fillRect(203, y + 1, 44, 5)
+      g.fillStyle = colour
+      g.fillRect(203, y + 1, Math.round(44 * Math.max(0, Math.min(1, fraction))), 5)
+    }
+    const fuelColour = lotus.fuel > 0.3 ? D.bar : lotus.fuel > 0.15 ? D.speed : flash ? D.barHigh : D.frame
+    gauge('FUEL', rows[2], lotus.fuel, fuelColour)
+    const hot = lotus.temperature >= 0.8
+    const tempColour = lotus.engine !== 'ok' && hot ? (flash ? D.barHigh : D.speed) : hot ? D.barHigh : lotus.temperature > 0.6 ? D.speed : D.bar
+    gauge('TEMP', rows[3], lotus.temperature, tempColour)
 
     // Message strip
     const active = message && message.until > traffic.time
     const text = active ? message.text : `CITY ${city.index + 1}  ${city.name.toUpperCase()}`
     const colour = active ? (message.alert ? D.alert : D.message) : D.message
     drawPixelText(g, text, SCREEN_W / 2, top + 47, colour, { align: 'center' })
+  }
+
+  // All four cars gone
+  #drawGameOver() {
+    const { g } = this
+    const { score, penalty } = this.game
+    const D = PAL.dashboard
+    g.fillStyle = '#000000'
+    g.fillRect(48, 30, 160, 70)
+    g.strokeStyle = D.alert
+    g.strokeRect(48.5, 30.5, 159, 69)
+    drawPixelText(g, 'GAME OVER', 128, 38, D.alert, { size: 16, align: 'center' })
+    drawPixelText(g, `SCORE    ${String(score).padStart(6, '0')}`, 128, 62, D.value, { align: 'center' })
+    drawPixelText(g, `PENALTY  ${String(penalty).padStart(6, '0')}`, 128, 72, D.value, { align: 'center' })
+    drawPixelText(g, 'PRESS ENTER', 128, 87, D.message, { align: 'center' })
   }
 
   // --- onto the real screen -----------------------------------------------
@@ -557,9 +587,4 @@ function shade(hex, factor) {
   return result
 }
 
-function formatClock(seconds) {
-  const minutes = Math.floor(seconds / 60)
-  const secs = Math.floor(seconds % 60)
-  return `${minutes}:${String(secs).padStart(2, '0')}`
-}
 

@@ -17,6 +17,25 @@ const FIRE_COOLDOWN = 0.3
 
 const PEDESTRIAN_DENSITY = 0.5 // pedestrians per road segment
 
+// The car's condition, from the original manual: fuel (E to F) and engine temperature
+// (C to H). A stray bullet can cause an engine fault: the engine misfires and the
+// temperature climbs until it over-heats and finally seizes, unless you reach a garage
+// and park beside it, which also refuels the tank (slowly).
+const LOTUS_CARS = 4 // "You get four Lotus cars per game"
+const FUEL_IDLE = 0.0004 // tank fraction per second with the engine ticking over
+const FUEL_PER_SPEED = 0.000034 // plus this much per unit of speed: about 6 minutes of normal driving
+const FUEL_LOW = 0.15
+const REFUEL_RATE = 0.07 // per second beside a garage: about 14 seconds from empty
+const REPAIR_TIME = 3 // seconds beside a garage to fix an engine fault
+const GARAGE_REACH = 12 // how close to the pumps counts as "beside the garage"
+const TEMP_NORMAL = 0.3
+const TEMP_SPEED = 0.25 // runs a little warmer flat out
+const FAULT_HEAT = 0.011 // per second with a fault, plus more the harder you drive
+const FAULT_HEAT_PER_SPEED = 0.00006
+const OVERHEAT_AT = 0.8
+const CRASH_SPEED = 130 // hitting something faster than this (about 98 mph) wrecks the car
+const REPLACE_DELAY = 2.5 // seconds before a replacement Lotus arrives
+
 // Penalty points, provisional until scoring is settled
 const PENALTIES = {
   carsHit: 50,
@@ -48,6 +67,37 @@ export class Game {
     this.zebraIgnored = null // the busy crossing we're currently driving over, if any
     this.lastJunction = null
     this.message = null // { text, until, alert } shown on the dashboard
+
+    this.carsLeft = LOTUS_CARS
+    this.over = false // game over: all four cars lost
+    this.replaceAt = null // a lost car is replaced at this time
+    this.warned = {} // one-off warnings already given for the current car
+    this.repairTime = 0
+    this.misfireIn = 1
+    this.misfireFor = 0
+    this.garageSpots = city.garages.map((garage) => {
+      const edge = city.grid.edges[garage.edge]
+      const a = city.grid.nodeXY(edge.a)
+      const b = city.grid.nodeXY(edge.b)
+      const side = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] }[garage.side]
+      // The kerb in front of the pumps
+      return {
+        x: ((a.x + b.x) / 2) * 100 + side[0] * (ROAD_WIDTH / 2 - 4),
+        y: ((a.y + b.y) / 2) * 100 + side[1] * (ROAD_WIDTH / 2 - 4)
+      }
+    })
+  }
+
+  // A stray bullet's damage
+  engineFault() {
+    if (this.lotus.engine !== 'ok' || this.lotus.dead) return
+    this.lotus.engine = 'fault'
+    this.say('ENGINE FAULT', { alert: true, seconds: 3 })
+  }
+
+  get nearGarage() {
+    const { lotus } = this
+    return this.garageSpots.some((spot) => Math.hypot(spot.x - lotus.x, spot.y - lotus.y) < GARAGE_REACH)
   }
 
   get penalty() {
@@ -68,11 +118,15 @@ export class Game {
     } else if (hit?.kind === 'kerb') {
       this.stats.kerbHits++
       this.say('MIND THE KERB!', { alert: true })
-    }
-    if (hit?.kind === 'car') {
+    } else if (hit?.kind === 'car') {
       this.stats.carsHit++
       this.say('CRASH! INNOCENT CAR HIT', { alert: true })
     }
+    // Hitting something hard at speed wrecks the car
+    const crashedHard = hit && (hit.kind === 'kerb' || hit.car.role === 'civilian') && Math.abs(speedBefore) > CRASH_SPEED
+    if (crashedHard) this.#loseCar('LOTUS CRASHED')
+
+    this.#updateCar(dt)
 
     this.#checkRedLight()
     this.pedestrians.update(dt, this.traffic, this.lotus)
@@ -81,8 +135,111 @@ export class Game {
     this.mission.update(dt)
 
     this.fireCooldown = Math.max(0, this.fireCooldown - dt)
-    if (input.firePressed && this.fireCooldown === 0 && this.lotus.disabledFor <= 0) this.#fire()
+    if (input.firePressed && this.fireCooldown === 0 && this.lotus.disabledFor <= 0 && !this.lotus.dead) this.#fire()
     this.#updateBullets(dt)
+  }
+
+  // Fuel, temperature, faults, garages, and replacing lost cars
+  #updateCar(dt) {
+    const { lotus } = this
+    const time = this.traffic.time
+
+    if (this.replaceAt !== null) {
+      if (time >= this.replaceAt) this.#replaceCar()
+      return
+    }
+    if (lotus.dead) return
+
+    const speed = Math.abs(lotus.speed)
+
+    // Fuel
+    if (lotus.engine !== 'seized' && lotus.fuel > 0) {
+      lotus.fuel = Math.max(0, lotus.fuel - (FUEL_IDLE + speed * FUEL_PER_SPEED) * dt)
+    }
+    if (lotus.fuel < FUEL_LOW && !this.warned.fuelLow) {
+      this.warned.fuelLow = true
+      this.say('FUEL LOW', { alert: true, seconds: 3 })
+    }
+    if (lotus.fuel === 0) {
+      if (!this.warned.empty) {
+        this.warned.empty = true
+        this.say('OUT OF FUEL', { alert: true, seconds: 3 })
+      }
+      if (speed < 0.5 && !this.nearGarage) this.#loseCar('LOTUS ABANDONED - NO FUEL')
+    }
+
+    // Engine temperature, and what a fault does to it
+    if (lotus.engine === 'ok') {
+      const target = TEMP_NORMAL + TEMP_SPEED * Math.min(1, speed / 200)
+      lotus.temperature += (target - lotus.temperature) * Math.min(1, dt * 0.25)
+      lotus.power = 1
+    } else if (lotus.engine === 'fault') {
+      lotus.temperature = Math.min(1, lotus.temperature + (FAULT_HEAT + speed * FAULT_HEAT_PER_SPEED) * dt)
+      // Misfiring: reduced power, with the odd moment of none at all
+      this.misfireIn -= dt
+      if (this.misfireIn <= 0) {
+        this.misfireFor = 0.15 + Math.random() * 0.25
+        this.misfireIn = 0.8 + Math.random() * 1.6
+      }
+      this.misfireFor -= dt
+      lotus.power = this.misfireFor > 0 ? 0 : 0.6
+      if (lotus.temperature >= OVERHEAT_AT && !this.warned.hot) {
+        this.warned.hot = true
+        this.say('ENGINE OVER-HEATING', { alert: true, seconds: 3 })
+      }
+      if (lotus.temperature >= 1) {
+        lotus.engine = 'seized'
+        lotus.power = 0
+        this.say('ENGINE SEIZED', { alert: true, seconds: 3 })
+      }
+    }
+    if (lotus.engine === 'seized' && speed < 0.5) this.#loseCar('ENGINE SEIZED - LOTUS LOST')
+
+    // Parked beside a garage: refuel, and mend a faulty engine
+    if (speed < 1 && this.nearGarage && lotus.engine !== 'seized') {
+      if (lotus.fuel < 1) {
+        lotus.fuel = Math.min(1, lotus.fuel + REFUEL_RATE * dt)
+        if (!this.message || this.message.until < time || this.message.text === 'REFUELLING') {
+          this.say(lotus.fuel >= 1 ? 'TANK FULL' : 'REFUELLING', { seconds: 0.5 })
+        }
+        if (lotus.fuel > 0.3) this.warned.fuelLow = false
+        this.warned.empty = false
+      }
+      if (lotus.engine === 'fault') {
+        this.repairTime += dt
+        if (this.repairTime >= REPAIR_TIME) {
+          lotus.engine = 'ok'
+          lotus.power = 1
+          this.warned.hot = false
+          this.repairTime = 0
+          this.say('ENGINE REPAIRED', { seconds: 3 })
+        }
+      }
+    } else {
+      this.repairTime = 0
+    }
+  }
+
+  #loseCar(reason) {
+    if (this.lotus.dead) return
+    this.lotus.dead = true
+    this.lotus.speed = 0
+    this.say(reason, { alert: true, seconds: REPLACE_DELAY + 0.5 })
+    this.replaceAt = this.traffic.time + REPLACE_DELAY
+  }
+
+  #replaceCar() {
+    this.replaceAt = null
+    this.carsLeft--
+    if (this.carsLeft <= 0) {
+      this.over = true
+      this.say('GAME OVER', { seconds: 9999 })
+      return
+    }
+    this.lotus.reset()
+    this.warned = {}
+    this.repairTime = 0
+    this.say(this.carsLeft === 1 ? 'LAST LOTUS!' : `NEW LOTUS - ${this.carsLeft} CARS LEFT`, { seconds: 3 })
   }
 
   #fire() {

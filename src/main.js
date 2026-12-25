@@ -84,7 +84,9 @@ window.addEventListener('keydown', (event) => {
   } else if (key === 'f') {
     state.fast = !state.fast
   } else if (key === 'enter') {
-    state.game.restartLotus()
+    // Game over: start a new game in this city. Otherwise (debug) put the Lotus back at the start.
+    if (state.game.over) showCity(state.cityIndex)
+    else state.game.restartLotus()
   } else if (key === '+' || key === '=') {
     state.game.traffic.setCount(state.game.traffic.count + TRAFFIC_STEP)
   } else if (key === '-' || key === '_') {

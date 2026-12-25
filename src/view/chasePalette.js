@@ -103,7 +103,7 @@ export const CHASE_PALETTE = {
     dialFace: '#000000',
     dialMarks: '#ffffff',
     needle: '#ffffff',
-    lamps: { red: '#ff2020', magenta: '#ff20ff', green: '#20e020', off: '#204040' },
+    lamps: { red: '#ff2020', magenta: '#ff20ff', green: '#20e020', amber: '#ffc020', off: '#204040' },
     penalty: '#ffff40',
     view: '#40ff40'
   },

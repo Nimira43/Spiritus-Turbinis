@@ -31,14 +31,25 @@ export function drawCockpit(g, game, wheelTurn) {
   drawPixelText(g, 'RPM', 108, 151, C.dialMarks, { align: 'center', size: 6 })
   drawPixelText(g, lotus.reversing ? 'REV' : 'MPH', 148, 151, C.dialMarks, { align: 'center', size: 6 })
 
-  // Warning lamps: hit warning and engine on the left, reverse and drive on the right
-  const hitWarning = !!lotus.touching
-  drawLamp(g, 22, 136, hitWarning ? C.lamps.red : C.lamps.off)
-  drawLamp(g, 40, 136, C.lamps.off)
-  drawLamp(g, 22, 154, C.lamps.green)
-  drawLamp(g, 216, 136, C.lamps.off)
-  drawLamp(g, 234, 136, lotus.reversing ? C.lamps.magenta : C.lamps.off)
-  drawLamp(g, 234, 154, lotus.reversing ? C.lamps.off : C.lamps.green)
+  // Left panel: fuel gauge (E to F), low-fuel lamp and hit warning
+  // Right panel: temperature gauge (C to H), engine-fault lamp, and reverse/drive
+  const flash = Math.floor(traffic.time * 4) % 2 === 0
+  drawGauge(g, 36, 'F', 'E', lotus.fuel, lotus.fuel < 0.15 ? C.lamps.red : C.lamps.green)
+  drawLamp(g, 22, 136, lotus.fuel < 0.15 && flash ? C.lamps.red : C.lamps.off)
+  drawLamp(g, 22, 154, lotus.touching ? C.lamps.red : C.lamps.off)
+  const tempColour = lotus.temperature >= 0.8 ? C.lamps.red : lotus.temperature > 0.6 ? C.lamps.amber : C.lamps.green
+  drawGauge(g, 210, 'H', 'C', lotus.temperature, tempColour)
+  const faultLamp = lotus.engine === 'seized' ? C.lamps.red : lotus.engine === 'fault' && flash ? C.lamps.red : C.lamps.off
+  drawLamp(g, 234, 136, faultLamp)
+  drawLamp(g, 234, 154, lotus.reversing ? C.lamps.magenta : C.lamps.green)
+
+  // Cars left, as little Lotus shapes stacked on the dash beside the left panel
+  for (let i = 0; i < game.carsLeft; i++) {
+    g.fillStyle = C.detail
+    g.fillRect(60, 132 + i * 8, 9, 5)
+    g.fillStyle = '#f0f0f0'
+    g.fillRect(61, 133 + i * 8, 7, 3)
+  }
 
   drawSteeringWheel(g, wheelTurn * MAX_WHEEL_TURN)
 
@@ -151,6 +162,19 @@ function drawDial(g, x, y, radius, fraction, ticks) {
   g.lineTo(x + Math.cos(a) * (radius - 3), y + Math.sin(a) * (radius - 3))
   g.stroke()
   g.lineWidth = 1
+}
+
+// A vertical bar gauge in a side panel, with its end letters beside it
+function drawGauge(g, x, topLabel, bottomLabel, fraction, colour) {
+  const top = 132
+  const height = 32
+  g.fillStyle = C.detail
+  g.fillRect(x - 1, top - 1, 7, height + 2)
+  const filled = Math.round(height * Math.max(0, Math.min(1, fraction)))
+  g.fillStyle = colour
+  g.fillRect(x, top + height - filled, 5, filled)
+  drawPixelText(g, topLabel, x + 8, top - 1, C.dialMarks)
+  drawPixelText(g, bottomLabel, x + 8, top + height - 6, C.dialMarks)
 }
 
 function drawLamp(g, x, y, colour) {
